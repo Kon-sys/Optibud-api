@@ -8,6 +8,9 @@ export default defineConfig({
   use: {
     baseURL: process.env.OPTIBUD_WEB ?? "http://127.0.0.1:3300",
     trace: "retain-on-failure",
-    launchOptions: process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {},
+    launchOptions: {
+      executablePath: process.env.CHROMIUM_EXECUTABLE,
+      args: ["--enable-unsafe-swiftshader"],
+    },
   },
 });

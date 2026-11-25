@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
+import "./immersive.css";
+import { InterfaceEffects } from "@/src/ui/immersive/motion";
 
 export const metadata: Metadata = {
   title: { default: "OptiBud · Семейные финансы", template: "%s · OptiBud" },
@@ -8,5 +10,5 @@ export const metadata: Metadata = {
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
-  return <html lang="ru"><body>{children}</body></html>;
+  return <html lang="ru"><body><InterfaceEffects/>{children}</body></html>;
 }

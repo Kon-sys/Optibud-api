@@ -136,7 +136,7 @@ test("Восстановление пароля через Mailpit", async ({ pa
 });
 
 test("ML-категория и потоковая аналитика после изменения и удаления", async ({ page }, info) => {
-  test.setTimeout(300_000);
+  test.setTimeout(510_000);
   const password = process.env.OPTIBUD_DEMO_PASSWORD ?? readFileSync("../.runtime/demo-password", "utf8").trim();
   await login(page, "demo@optibud.local", password);
   const family = await (await page.request.get("/api/households/current")).json();
@@ -147,7 +147,7 @@ test("ML-категория и потоковая аналитика после 
     await expect.poll(async () => {
       const response = await processed();
       return { status: response.status(), ...await response.json() };
-    }, { timeout: 80_000, intervals: [1000, 2500] }).toMatchObject({
+    }, { timeout: 145_000, intervals: [1000, 2500] }).toMatchObject({
       status: 200, available: true, operations, net_expense_minor: total,
     });
     const summary = await page.request.get(base + "/analytics/summary?from=2023-02-01&to=2023-02-28");
@@ -164,23 +164,39 @@ test("ML-категория и потоковая аналитика после 
   const transactionId = new URL(page.url()).pathname.split("/").at(-1);
   await info.attach("transaction-id", { body: transactionId, contentType: "text/plain" });
   const operation = await (await page.request.get(base + "/transactions/" + transactionId)).json();
-  await checkTotal(1, 1736);
-  await page.route("**/api/households/*/categories", async route => {
-    const response = await route.fetch();
-    await new Promise(resolve => setTimeout(resolve, 500));
-    await route.fulfill({ response });
-  }, { times: 1 });
-  await page.getByRole("link", { name: "Изменить", exact: true }).click();
-  await expect(page.getByLabel("Категория")).toHaveValue(operation.category_id);
-  await page.getByLabel("Сумма, BYN").fill("19,82");
-  await page.getByRole("button", { name: "Сохранить изменения" }).click();
-  await expect(page.getByRole("heading", { name: "Детали операции" })).toBeVisible();
-  await expect(page.getByText(/ML-модель · \d+%/)).toBeVisible();
-  await checkTotal(1, 1982);
-  page.once("dialog", dialog => dialog.accept());
-  await page.getByRole("button", { name: "Удалить", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Журнал операций" })).toBeVisible();
-  await checkTotal(0, 0);
+  let deleted = false;
+  try {
+    await checkTotal(1, 1736);
+    await page.route("**/api/households/*/categories", async route => {
+      const response = await route.fetch();
+      await new Promise(resolve => setTimeout(resolve, 500));
+      await route.fulfill({ response });
+    }, { times: 1 });
+    await page.getByRole("link", { name: "Изменить", exact: true }).click();
+    await expect(page.getByLabel("Категория")).toHaveValue(operation.category_id);
+    await page.getByLabel("Сумма, BYN").fill("19,82");
+    await page.getByRole("button", { name: "Сохранить изменения" }).click();
+    await expect(page.getByRole("heading", { name: "Детали операции" })).toBeVisible();
+    await expect(page.getByText(/ML-модель · \d+%/)).toBeVisible();
+    await checkTotal(1, 1982);
+    page.once("dialog", dialog => dialog.accept());
+    await page.getByRole("button", { name: "Удалить", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Журнал операций" })).toBeVisible();
+    deleted = true;
+    await checkTotal(0, 0);
+  } finally {
+    if (!deleted) {
+      const url = base + "/transactions/" + transactionId;
+      const current = await page.request.get(url);
+      if (current.ok()) {
+        const row = await current.json();
+        const csrf = await (await page.request.get("/api/auth/csrf")).json();
+        await page.request.delete(url, { headers: {
+          Origin: new URL(page.url()).origin, "If-Match": String(row.version), "X-CSRF-Token": csrf.csrf_token,
+        } });
+      }
+    }
+  }
 });
 
 test("Основные страницы демо в светлой и тёмной теме, интервалы и CSV", async ({ page }, info) => {

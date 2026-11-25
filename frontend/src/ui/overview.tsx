@@ -2,12 +2,15 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { IconArrowDownLeft, IconArrowUpRight, IconPlus, IconTargetArrow } from "@tabler/icons-react";
+import { IconArrowDownLeft, IconArrowUpRight, IconArrowsMaximize, IconPlus, IconTargetArrow } from "@tabler/icons-react";
 import { api, json, money, monthPeriod, today } from "./api";
 import { Panel, ReadState, useRead } from "./common";
 import type { Anomaly, Category, Forecast, Goal, Metric, Page, Recommendation, Summary, Transaction } from "./types";
+import { Horizon, Landscape, Orbit, Skyline } from "./immersive/charts";
+import { AnimatedNumber, GoalProgress, useFullscreen } from "./immersive/motion";
 import type { ScreenProps } from "./workspace";
 
+const formatCount = (value: number) => Math.round(value).toLocaleString("ru-BY");
 const periodName = new Intl.DateTimeFormat("ru-BY", { month: "long", year: "numeric", timeZone: "UTC" });
 const dayName = new Intl.DateTimeFormat("ru-BY", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
 
@@ -57,8 +60,8 @@ export function Dashboard({ base, notify }: ScreenProps) {
   const [ai, setAi] = useState("");
   const [thinking, setThinking] = useState(false);
   const trend = useRead<Daily[]>(base + "/analytics/trend?month=" + month);
-  const summary = useRead<Summary>(base + "/analytics/summary?" + period);
-  const categories = useRead<Metric[]>(base + "/analytics/categories?" + period);
+  const summary = useRead<Summary>(base + "/analytics/summary?" + period, 0, true);
+  const categories = useRead<Metric[]>(base + "/analytics/categories?" + period, 0, true);
   const processed = useRead<{ available: boolean; operations?: number; processed_at?: string }>(base + "/analytics/processed?month=" + month);
   const tx = useRead<Page<Transaction>>(base + "/transactions?limit=5&" + period);
   const goals = useRead<Page<Goal>>(base + "/goals?limit=3");
@@ -67,19 +70,27 @@ export function Dashboard({ base, notify }: ScreenProps) {
   const forecast = useRead<Forecast>(base + "/forecasts?month=" + nextMonth());
   return <div className="dashboard">
     <div className="toolbar"><PeriodPicker month={month} onChange={setMonth}/><Link className="button" href="/app/transactions/new"><IconPlus size={18}/> Добавить операцию</Link></div>
-    <ReadState {...summary}>{summary.data && <div className="balance-block">
-      <div className="balance-hero"><span>Баланс за период</span><strong>{money(summary.data.cashflow_minor)}</strong><Link href={"/app/transactions?month=" + month}>Все операции <IconArrowUpRight size={17}/></Link><div className="balance-orbits" aria-hidden="true"/></div>
+    <ReadState pending={summary.pending && !summary.data} error={summary.error}>{summary.data && <div className="balance-block" aria-busy={summary.pending}>
+      <div className="balance-hero" data-spotlight data-tilt><span>Баланс за период</span><strong><AnimatedNumber value={summary.data.cashflow_minor}/></strong><Link href={"/app/transactions?month=" + month}>Все операции <IconArrowUpRight size={17}/></Link><div className="balance-orbits" aria-hidden="true"/></div>
       <div className="balance-facts">
-        <Link href={"/app/transactions?type=income&month=" + month}><IconArrowDownLeft/><span>Доходы<strong>{money(summary.data.income_minor)}</strong></span></Link>
-        <Link href={"/app/transactions?type=expense&month=" + month}><IconArrowUpRight/><span>Чистые расходы<strong>{money(summary.data.net_expense_minor)}</strong></span></Link>
-        <Link href={"/app/family/budget?month=" + month}><IconTargetArrow/><span>Остаток лимита<strong>{summary.data.budget_remaining_minor == null ? "Не задан" : money(summary.data.budget_remaining_minor)}</strong></span></Link>
+        <Link href={"/app/transactions?type=income&month=" + month}><IconArrowDownLeft/><span>Доходы<strong><AnimatedNumber value={summary.data.income_minor}/></strong></span></Link>
+        <Link href={"/app/transactions?type=expense&month=" + month}><IconArrowUpRight/><span>Чистые расходы<strong><AnimatedNumber value={summary.data.net_expense_minor}/></strong></span></Link>
+        <Link href={"/app/family/budget?month=" + month}><IconTargetArrow/><span>Остаток лимита<strong>{summary.data.budget_remaining_minor == null ? "Не задан" : <AnimatedNumber value={summary.data.budget_remaining_minor}/>}</strong></span></Link>
       </div>
     </div>}</ReadState>
+    <div className="dashboard-observatory">
+      <Panel title="Куда уходят деньги" spotlight action={<Link href="/app/analytics">Аналитика ↗</Link>}>
+        <div aria-busy={categories.pending}><ReadState pending={categories.pending && !categories.data} error={categories.error}>
+          <Orbit data={categories.data ?? []} month={month} pending={categories.pending}/>
+        </ReadState></div>
+        {processed.data?.available && <small className="pipeline-status">Обработано Spark: <AnimatedNumber value={processed.data.operations ?? 0} format={formatCount}/> операций</small>}
+      </Panel>
+      <Panel title="Доходы и расходы по месяцам" spotlight><Skyline base={base} end={month}/></Panel>
+    </div>
     <Panel title="Динамика по дням"><ReadState {...trend}><Trend rows={trend.data ?? []} month={month}/></ReadState></Panel>
     <div className="dash-grid">
-      <Panel title="Куда уходят деньги" action={<Link href="/app/analytics">Аналитика ↗</Link>}><ReadState {...categories}><CategoryChart data={categories.data ?? []} month={month}/></ReadState>{processed.data?.available && <small className="pipeline-status">Обработано Spark: {processed.data.operations} операций</small>}</Panel>
-      <Panel title="Финансовые цели" action={<Link href="/app/goals">Все цели ↗</Link>}><ReadState {...goals}>
-        {goals.data?.items.length ? <ul className="goal-mini">{goals.data.items.map(goal => <li key={goal.id}><Link href={"/app/goals/" + goal.id}>{goal.title}</Link><progress aria-label={goal.title} value={Math.min(100, goal.progress_percent)} max="100"/><small>{money(goal.accumulated_minor)} / {money(goal.target_minor)}</small></li>)}</ul> : <p className="empty">Укажите, на что хотите накопить.</p>}
+      <Panel title="Финансовые цели" spotlight action={<Link href="/app/goals">Все цели ↗</Link>}><ReadState {...goals}>
+        {goals.data?.items.length ? <ul className="goal-mini">{goals.data.items.map(goal => <li key={goal.id}><Link href={"/app/goals/" + goal.id}>{goal.title}</Link><GoalProgress value={goal.progress_percent}/><small>{money(goal.accumulated_minor)} / {money(goal.target_minor)}</small></li>)}</ul> : <p className="empty">Укажите, на что хотите накопить.</p>}
       </ReadState></Panel>
       <Panel title="Последние операции" action={<Link href="/app/transactions">К операциям ↗</Link>}><ReadState {...tx}>
         {tx.data?.items.length ? <ul className="activity-list">{tx.data.items.map(row => <li key={row.id}><Link href={"/app/transactions/" + row.id}><span>{row.merchant || row.description || "Операция"}<small>{formatDay(row.operation_date)}</small></span><strong>{money(row.amount_minor)}</strong></Link></li>)}</ul> : <p className="empty">Операций пока нет. Начните с первой покупки или дохода.</p>}
@@ -95,7 +106,7 @@ export function Dashboard({ base, notify }: ScreenProps) {
           try {
             const result = await api<{ answer: string }>(base + "/assistant/questions", json("POST", { question: "Кратко объясни состояние бюджета семьи за текущий месяц." }));
             setAi(result.answer);
-          } catch (error) { notify((error as Error).message); }
+          } catch (error) { notify((error as Error).message, "error"); }
           finally { setThinking(false); }
         }}>{thinking ? "Готовим обзор…" : "Обзор текущего месяца от помощника"}</button>
         {ai && <p className="notice" role="status">{ai}</p>}
@@ -156,8 +167,9 @@ function ForecastResult({ data, categories }: { data: Forecast; categories: Cate
 export function Analytics({ base, section, notify }: ScreenProps) {
   const [month, setMonth] = useState(today().slice(0, 7));
   const [revision, setRevision] = useState(0);
+  const { ref: analyticStage, expanded, toggle: fullscreen } = useFullscreen<HTMLElement>();
   const sub = section[1] ?? "expenses";
-  const categories = useRead<Metric[]>(sub === "expenses" ? base + "/analytics/categories?" + new URLSearchParams(monthPeriod(month)) : null);
+  const categories = useRead<Metric[]>(sub === "expenses" ? base + "/analytics/categories?" + new URLSearchParams(monthPeriod(month)) : null, 0, true);
   const categoryNames = useRead<Category[]>(sub === "forecast" ? base + "/categories" : null);
   const forecast = useRead<Forecast>(sub === "forecast" ? base + "/forecasts?month=" + nextMonth() : null, revision);
   const anomalies = useRead<Page<Anomaly>>(sub === "anomalies" ? base + "/anomalies" : null, revision);
@@ -165,20 +177,27 @@ export function Analytics({ base, section, notify }: ScreenProps) {
   const comparison = useRead<{ available: boolean; cohort_size?: number; expense_median_minor?: number; message?: string }>(sub === "comparison" ? base + "/comparisons" : null);
   async function action(path: string, data: unknown) {
     try { await api(base + path, json("PUT", data)); setRevision(v => v + 1); notify("Обратная связь сохранена."); }
-    catch (error) { notify((error as Error).message); }
+    catch (error) { notify((error as Error).message, "error"); }
   }
 
-  return <>
+  return <section className="analytic-stage" aria-label="Аналитика домохозяйства" ref={analyticStage} data-expanded={expanded}>
+    <div className="analytic-toolbar">
     <div className="tabs" aria-label="Аналитика">{Object.entries({ expenses: "Расходы", forecast: "Прогноз", anomalies: "Аномалии", recommendations: "Рекомендации", comparison: "Сравнение" }).map(([key, title]) => <Link key={key} href={"/app/analytics/" + key} aria-current={sub === key ? "page" : undefined}>{title}</Link>)}</div>
-    {sub === "expenses" && <Panel title="Структура расходов"><PeriodPicker month={month} onChange={setMonth}/><ReadState {...categories}><CategoryChart data={categories.data ?? []} month={month}/></ReadState></Panel>}
-    {sub === "forecast" && <Panel title="Прогноз на следующий месяц" action={<button className="quiet" onClick={async () => {
-      try { await api(base + "/forecasts/recalculate", json("POST", {})); notify("Запрошен пересчёт прогноза."); setRevision(n => n + 1); }
-      catch (error) { notify((error as Error).message); }
+    <button className="quiet" type="button" onClick={fullscreen}><IconArrowsMaximize size={17}/>
+      {expanded ? "Выйти из полноэкранной аналитики" : "Развернуть аналитику"}</button>
+    </div>
+    {sub === "expenses" && <><Panel title="Структура расходов" spotlight><PeriodPicker month={month} onChange={setMonth}/><ReadState pending={categories.pending && !categories.data} error={categories.error}>
+      <Orbit data={categories.data ?? []} month={month} pending={categories.pending}/>
+      <details className="plot-table"><summary>Чистые расходы по категориям</summary><CategoryChart data={categories.data ?? []} month={month}/></details>
+    </ReadState></Panel><Panel className="analytics-landscape" title="Расходы по категориям и месяцам" spotlight><Landscape base={base} end={month}/></Panel></>}
+    {sub === "forecast" && <Panel title="Прогноз на следующий месяц" spotlight action={<button className="quiet" onClick={async () => {
+      try { await api(base + "/forecasts/recalculate", json("POST", {})); notify("Прогноз пересчитан.", "info"); setRevision(n => n + 1); }
+      catch (error) { notify((error as Error).message, "error"); }
     }}>Пересчитать</button>}><ReadState {...forecast}>
-      {forecast.data && <ForecastResult data={forecast.data} categories={categoryNames.data ?? []}/>}
+      {forecast.data && <><Horizon base={base} forecast={forecast.data} end={today().slice(0, 7)}/><ForecastResult data={forecast.data} categories={categoryNames.data ?? []}/></>}
     </ReadState></Panel>}
     {sub === "anomalies" && <Panel title="Необычные операции"><ReadState {...anomalies}>{anomalies.data?.items.length ? <div className="rows">{anomalies.data.items.map(row => <article key={row.id}><h3>{row.explanation}</h3><p className="muted">{row.rule_code === "expense_isolation_v2" ? "Обнаружено ML-моделью" : "Статистическое отклонение"}</p><p>{money(row.actual_minor)} · ориентир {money(row.baseline_minor)}</p><div className="button-row">{row.transaction_id && <Link href={"/app/transactions/" + row.transaction_id}>Операция</Link>}<button className="quiet" onClick={() => action("/anomalies/" + row.id + "/feedback", { label: "expected" })}>Это ожидаемо</button><button className="quiet" onClick={() => action("/anomalies/" + row.id + "/feedback", { label: "useful" })}>Полезно</button></div></article>)}</div> : <p className="empty">Активных аномалий нет.</p>}</ReadState></Panel>}
     {sub === "recommendations" && <Panel title="Рекомендации"><ReadState {...recs}>{recs.data?.length ? <div className="rows">{recs.data.map(row => <article key={row.id}><p>{row.text}</p><div className="button-row"><button className="quiet" onClick={() => action("/recommendations/" + row.id + "/feedback", { action: "useful" })}>Полезно</button><button className="quiet" onClick={() => action("/recommendations/" + row.id + "/feedback", { action: "hidden" })}>Скрыть</button></div></article>)}</div> : <p className="empty">Новые рекомендации пока не сформированы.</p>}</ReadState></Panel>}
     {sub === "comparison" && <Panel title="Сравнение с похожими семьями"><ReadState {...comparison}>{comparison.data?.available ? <p>Группа: {comparison.data.cohort_size} семей. Медиана расходов {money(comparison.data.expense_median_minor ?? 0)}.</p> : <p className="empty">{comparison.data?.message ?? "Для сравнения требуется согласие и достаточный размер группы."}</p>}</ReadState></Panel>}
-  </>;
+  </section>;
 }

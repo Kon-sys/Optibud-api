@@ -126,3 +126,19 @@ class CategoryMetric(BaseModel):
     refund_minor: int
     net_expense_minor: int
     share_percent: float | None   # None при нулевых валовых расходах (BR-08)
+
+
+
+class MonthlyCategory(BaseModel):
+    category_id: uuid.UUID | None
+    category_name: str | None
+    net_expense_minor: int
+    operations: int
+
+
+class MonthlyPoint(BaseModel):
+    month: str
+    confirmed: bool
+    income_minor: int
+    net_expense_minor: int
+    categories: list[MonthlyCategory]

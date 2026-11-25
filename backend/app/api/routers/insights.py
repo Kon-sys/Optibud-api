@@ -10,13 +10,15 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_db, get_household_ctx
 from app.core.context import RequestContext
+from app.core.utils import add_months, first_day_of_month, last_day_of_month, parse_month, today_in
+from app.crud._common import authorize
 from app.crud import analytics as analytics_crud
 from app.crud import insights as insights_crud
 from app.schemas.auth import FeedbackOut
 from app.schemas.common import Page
 from app.schemas.insights import (
     AnomalyFeedbackIn, AnomalyOut, CategoryMetric, ForecastView, RecommendationFeedbackIn,
-    RecommendationOut, SummarySnapshot,
+    MonthlyPoint, RecommendationOut, SummarySnapshot,
 )
 
 router = APIRouter(prefix="/households/{h}", tags=["insights"])
@@ -40,6 +42,18 @@ def categories(
     out = analytics_crud.get_category_metrics(db, ctx, date_from, date_to)
     db.commit()
     return out
+
+
+@router.get("/analytics/monthly", response_model=list[MonthlyPoint], operation_id="analytics_monthly")
+def monthly(end: str | None = None, months: int = Query(default=6, ge=2, le=24),
+            ctx: RequestContext = Depends(get_household_ctx), db: Session = Depends(get_db)):
+    household, _ = authorize(db, ctx)
+    current = first_day_of_month(today_in(household.timezone))
+    final_month = min(parse_month(end), current) if end is not None else current
+    months = min(months, (final_month.year - 1) * 12 + final_month.month)
+    return analytics_crud.monthly_series(
+        db, household.id, add_months(final_month, 1 - months), last_day_of_month(final_month),
+    )
 
 
 @router.get("/forecasts", response_model=ForecastView, operation_id="forecasts_get")

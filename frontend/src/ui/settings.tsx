@@ -2,13 +2,16 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { IconSparkles } from "@tabler/icons-react";
 import { api, json, money } from "./api";
 import { ActionForm, Panel, ReadState, useRead } from "./common";
 import type { Page, Profile } from "./types";
+import { AnimatedNumber, DemoSwitch, type Notice } from "./immersive/motion";
+import { PipelineMap } from "./immersive/pipeline";
 import type { ScreenProps } from "./workspace";
 
-type Notify = { notify: (message: string) => void };
+type Notify = { notify: Notice };
 type Consent = { purpose: string; enabled: boolean };
 type Session = { id: string; device_label: string | null; created_at: string; current: boolean };
 
@@ -29,12 +32,13 @@ export function Settings({ profile, notify }: Notify & { profile: Profile }) {
     }}><label>Новая почта<input type="email" name="new_email" required/></label><label>Пароль<input type="password" name="password" required/></label></ActionForm></details></Panel>
     <Panel title="Согласия"><ReadState {...consents}><div className="rows">{consents.data?.map(c => <div className="member-row" key={c.purpose}><span>{labels[c.purpose] ?? c.purpose}</span><button className="quiet" onClick={async () => {
       try { await api("/consents/" + c.purpose, json("PUT", { enabled: !c.enabled, text_version: "1" })); setRevision(n => n + 1); notify("Настройка сохранена."); }
-      catch (error) { notify((error as Error).message); }
+      catch (error) { notify((error as Error).message, "error"); }
     }}>{c.enabled ? "Отключить" : "Разрешить"}</button></div>)}</div></ReadState></Panel>
     <Panel title="Активные сеансы"><ReadState {...sessions}><ul className="activity-list">{sessions.data?.map(row => <li key={row.id} className="member-row"><span>{row.device_label ?? "Браузер"}<small>{row.current ? "Текущий сеанс" : new Date(row.created_at).toLocaleString("ru-BY")}</small></span>{!row.current && <button className="quiet" onClick={async () => {
       try { await api("/sessions/" + row.id, { method: "DELETE" }); setRevision(n => n + 1); }
-      catch (error) { notify((error as Error).message); }
+      catch (error) { notify((error as Error).message, "error"); }
     }}>Завершить</button>}</li>)}</ul></ReadState></Panel>
+    <Panel title="Интерфейс"><DemoSwitch/></Panel>
     <Panel title="Управление данными"><div className="button-row"><Link href="/offline">Офлайн-учёт</Link><Link href="/privacy">Политика конфиденциальности</Link></div>
       <details><summary>Запросить удаление аккаунта</summary><p className="muted">Сеансы будут отозваны и вход заблокирован. Общая финансовая история сохранится с обезличенным автором.</p><ActionForm label="Подтвердить удаление" onSubmit={async data => {
         if (!confirm("Удалить аккаунт?")) return;
@@ -47,12 +51,24 @@ export function Settings({ profile, notify }: Notify & { profile: Profile }) {
 type AssistantAnswer = { answer: string; available: boolean; facts: { label: string; amount_minor: number }[] };
 export function Assistant({ base }: ScreenProps) {
   const [messages, setMessages] = useState<{ question: string; result: AssistantAnswer }[]>([]);
-  return <Panel title="Финансовый помощник"><p className="muted">Спросите о бюджете, расходах или накоплениях. Проверенные показатели выводятся вместе с ответом.</p>
+  const [phase, setPhase] = useState<"idle" | "thinking" | "answer" | "error">("idle");
+  const coreState = { idle: "Готов к вопросу", thinking: "Готовим ответ…", answer: "Ответ готов", error: "Помощник временно недоступен" };
+  return <Panel title="Финансовый помощник" spotlight><div className="assistant-intro">
+    <div className="assistant-core" data-phase={phase} aria-hidden="true"><IconSparkles size={30} stroke={1.45}/></div>
+    <div><strong role="status">{coreState[phase]}</strong><p className="muted">Спросите о бюджете, расходах или накоплениях. Проверенные показатели выводятся вместе с ответом.</p></div>
+  </div>
     <div className="conversation" aria-live="polite">{messages.map(({ question, result }, i) => <article key={i}><h3>{question}</h3><p>{result.answer}</p><ul>{result.facts.map(f => <li key={f.label}>{f.label}: {money(f.amount_minor)}</li>)}</ul></article>)}</div>
     <ActionForm label="Задать вопрос" className="entry-form" onSubmit={async data => {
       const question = String(data.get("question"));
-      const result = await api<AssistantAnswer>(base + "/assistant/questions", json("POST", { question, history: messages.slice(-3).map(m => m.question) }));
-      setMessages(m => [...m, { question, result }]);
+      setPhase("thinking");
+      try {
+        const result = await api<AssistantAnswer>(base + "/assistant/questions", json("POST", { question, history: messages.slice(-3).map(m => m.question) }));
+        setMessages(m => [...m, { question, result }]);
+        setPhase(result.available ? "answer" : "error");
+      } catch (error) {
+        setPhase("error");
+        throw error;
+      }
     }}><label>Ваш вопрос<textarea name="question" maxLength={2000} required placeholder="Что больше всего повлияло на расходы в этом месяце?"/></label></ActionForm>
     <Link href="/app/settings">Управление согласием</Link>
   </Panel>;
@@ -64,7 +80,7 @@ export function Notifications({ notify }: Notify) {
   const list = useRead<Page<Notification>>("/notifications", revision);
   return <Panel title="Центр уведомлений"><ReadState {...list}>{list.data?.items.length ? <ul className="activity-list">{list.data.items.map(row => <li key={row.id} className="member-row"><span>{row.payload?.title ?? "Обновление OptiBud"}<small>{new Date(row.created_at).toLocaleString("ru-BY")}</small></span>{!row.read_at && <button className="quiet" onClick={async () => {
     try { await api("/notifications/" + row.id + "/read", { method: "POST" }); setRevision(n => n + 1); }
-    catch (error) { notify((error as Error).message); }
+    catch (error) { notify((error as Error).message, "error"); }
   }}>Прочитано</button>}</li>)}</ul> : <p className="empty">Новых уведомлений нет.</p>}</ReadState></Panel>;
 }
 
@@ -100,7 +116,7 @@ function RunDetails({ run }: { run: Run }) {
     <p className="muted">{dateTime.format(new Date(run.created_at))}</p>
     <dl className="admin-metrics">{runMetrics.map(([key, label, unit]) => {
       const value = stats[key];
-      return typeof value === "number" && <div key={key}><dt>{label}</dt><dd>{quantity.format(value)}{unit}</dd></div>;
+      return typeof value === "number" && <div key={key}><dt>{label}</dt><dd><AnimatedNumber value={value} format={quantity.format}/>{unit}</dd></div>;
     })}</dl>
     {run.status === "failed" && typeof stats.error === "string" && <p role="status">{stats.error}</p>}
   </article>;
@@ -122,8 +138,30 @@ function ModelDetails({ model }: { model: Model }) {
 
 export function Admin({ notify }: Notify) {
   const [revision, setRevision] = useState(0);
-  const status = useRead<System>("/admin/system", revision);
-  return <ReadState {...status}>{status.data && <div className="dash-grid">
+  const status = useRead<System>("/admin/system", revision, true);
+  const previous = useRef<{ lastStream: string | null; version: string; jobs: Set<string> } | null>(null);
+  useEffect(() => {
+    const interval = setInterval(() => { if (!document.hidden) setRevision(value => value + 1); }, 24000);
+    return () => clearInterval(interval);
+  }, []);
+  useEffect(() => {
+    if (status.pending || !status.data) return;
+    const current = {
+      lastStream: status.data.last_stream_at,
+      version: status.data.models.map(model => model.version).sort().join(","),
+      jobs: new Set(status.data.runs.filter(run => run.status === "complete" && run.kind !== "stream").map(run => run.id)),
+    };
+    const prior = previous.current;
+    previous.current = current;
+    if (!prior) return;
+    if (current.version && current.version !== prior.version) notify("Версии ML-моделей обновлены.", "info");
+    else if ([...current.jobs].some(id => !prior.jobs.has(id))) notify("Аналитическое задание завершено.", "info");
+    else if (current.lastStream && current.lastStream !== prior.lastStream) notify("Spark обработал новый пакет событий.", "info");
+  }, [status.pending, status.data, notify]);
+  return <ReadState pending={status.pending && !status.data} error={status.error}>{status.data && <div className="dash-grid">
+    <Panel className="pipeline-panel" title="Аналитический конвейер" spotlight>
+      <PipelineMap services={status.data.services} latest={status.data.runs.find(run => run.kind === "stream")?.statistics} last={status.data.last_stream_at}/>
+    </Panel>
     <Panel title="Состояние сервисов" action={<button className="quiet" onClick={() => setRevision(v => v + 1)}>Обновить</button>}><div className="signal-list">{Object.entries(status.data.services).map(([key, value]) => <div key={key}>{key}<strong>{value}</strong></div>)}
       <div>Последний сигнал Spark<strong>{status.data.spark_heartbeat_at ? dateTime.format(new Date(status.data.spark_heartbeat_at)) : "Ожидается"}</strong></div>
       <div>Последняя потоковая обработка<strong>{status.data.last_stream_at ? dateTime.format(new Date(status.data.last_stream_at)) : "Ожидается"}</strong></div>

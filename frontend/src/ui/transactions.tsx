@@ -43,8 +43,8 @@ export function Transactions({ base, notify, id }: ScreenProps & { id?: string }
     <p>{categories.data?.find(c => c.id === detail.data?.category_id)?.name ?? "Без категории"}<br/><CategorySource transaction={detail.data}/></p>
     <div className="button-row"><Link className="button" href={"/app/transactions/" + id + "/edit"}>Изменить</Link><button className="danger" onClick={async () => {
       if (!confirm("Удалить эту операцию?")) return;
-      try { await api(base + "/transactions/" + id, { method: "DELETE", headers: { "If-Match": String(detail.data?.version) } }); router.push("/app/transactions"); }
-      catch (error) { notify((error as Error).message); }
+      try { await api(base + "/transactions/" + id, { method: "DELETE", headers: { "If-Match": String(detail.data?.version) } }); notify("Операция удалена."); router.push("/app/transactions"); }
+      catch (error) { notify((error as Error).message, "error"); }
     }}>Удалить</button></div>
   </div>}</ReadState></Panel>;
 
@@ -68,7 +68,7 @@ export function Transactions({ base, notify, id }: ScreenProps & { id?: string }
   </>;
 }
 
-export function TransactionForm({ base, id }: ScreenProps & { id?: string }) {
+export function TransactionForm({ base, id, notify }: ScreenProps & { id?: string }) {
   const router = useRouter();
   const existing = useRead<Transaction>(id ? base + "/transactions/" + id : null);
   const categories = useRead<Category[]>(base + "/categories");
@@ -90,6 +90,7 @@ export function TransactionForm({ base, id }: ScreenProps & { id?: string }) {
       };
       const payload = id ? data : { ...data, id: operationId || crypto.randomUUID(), type, currency: "BYN", original_transaction_id: form.get("original") || null };
       const result = await api<Transaction>(base + "/transactions" + (id ? "/" + id : ""), json(id ? "PATCH" : "POST", payload, existing.data?.version));
+      notify(id ? "Операция обновлена." : "Операция добавлена.");
       router.push("/app/transactions/" + result.id);
     }}>
       {!id && <label>Тип операции<select value={type} onChange={e => setType(e.target.value)}>{Object.entries(types).map(([id, title]) => <option value={id} key={id}>{title}</option>)}</select></label>}
@@ -136,7 +137,7 @@ export function Imports({ base, notify }: ScreenProps) {
           notify("Импорт завершён.");
         }}><span/></ActionForm><button className="quiet" onClick={async () => {
           try { await api(base + "/imports/" + batch.id, { method: "DELETE" }); setBatch(undefined); }
-          catch (error) { notify((error as Error).message); }
+          catch (error) { notify((error as Error).message, "error"); }
         }}>Отменить</button></div>
       </>}
       {batch.status === "done" && <button className="quiet" onClick={() => setBatch(undefined)}>Загрузить другой файл</button>}

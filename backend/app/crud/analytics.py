@@ -130,3 +130,46 @@ def get_category_metrics(db: Session, ctx: RequestContext, start: date, end: dat
     if start > end:
         raise ValidationFailed(field_errors=[field_error("from", "Начало периода позже конца")])
     return category_totals(db, household.id, start, end)
+
+
+def monthly_series(db: Session, household_id: uuid.UUID, start: date, end: date):
+    """Aggregate a bounded date range for the dashboard and spatial analytics."""
+    from sqlalchemy import case
+    from app.core.utils import add_months
+    from app.models import HistoryMonth
+
+    month = func.date_trunc("month", Transaction.operation_date)
+    is_expense = Transaction.type == TransactionType.EXPENSE.value
+    is_refund = Transaction.type == TransactionType.REFUND.value
+    is_income = Transaction.type == TransactionType.INCOME.value
+    rows = db.execute(select(
+        month, Transaction.category_id, Category.name,
+        func.sum(case((is_income, Transaction.amount_minor), else_=0)),
+        func.sum(case((is_expense, Transaction.amount_minor), (is_refund, -Transaction.amount_minor), else_=0)),
+        func.sum(case((is_expense, 1), else_=0)),
+        func.sum(case((is_refund, 1), else_=0)),
+    ).outerjoin(Category, Category.id == Transaction.category_id).where(
+        Transaction.household_id == household_id,
+        Transaction.deleted_at.is_(None),
+        Transaction.operation_date.between(start, end),
+        is_expense | is_refund | is_income,
+    ).group_by(month, Transaction.category_id, Category.name).order_by(month, Category.name, Transaction.category_id))
+    confirmed = set(db.scalars(select(HistoryMonth.month).where(
+        HistoryMonth.household_id == household_id, HistoryMonth.month.between(start, end),
+        HistoryMonth.completeness == "complete",
+    )))
+    buckets = {}
+    cursor = start
+    while cursor <= end:
+        key = cursor.strftime("%Y-%m")
+        buckets[key] = {"month": key, "confirmed": cursor in confirmed,
+                        "income_minor": 0, "net_expense_minor": 0, "categories": []}
+        cursor = add_months(cursor, 1)
+    for stamp, category_id, name, income, expense, purchases, refunds in rows:
+        bucket = buckets[stamp.strftime("%Y-%m")]
+        bucket["income_minor"] += int(income)
+        bucket["net_expense_minor"] += int(expense)
+        if purchases or refunds:
+            bucket["categories"].append({"category_id": category_id, "category_name": name,
+                                         "net_expense_minor": int(expense), "operations": int(purchases + refunds)})
+    return list(buckets.values())

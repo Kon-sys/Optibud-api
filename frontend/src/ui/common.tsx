@@ -3,7 +3,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { api, toForm } from "./api";
 
-export function useRead<T>(path: string | null, revision = 0) {
+export function useRead<T>(path: string | null, revision = 0, retain = false) {
   const [result, setResult] = useState<{ key: string; data?: T; error?: Error }>();
   const key = path + ":" + revision;
   useEffect(() => {
@@ -14,7 +14,9 @@ export function useRead<T>(path: string | null, revision = 0) {
     });
     return () => signal.abort();
   }, [path, key]);
-  return result?.key === key ? { ...result, pending: false } : { data: undefined, error: undefined, pending: Boolean(path) };
+  if (result?.key === key) return { ...result, pending: false };
+  const previous = retain && path && result?.key.slice(0, result.key.lastIndexOf(":")).split("?")[0] === path.split("?")[0] ? result.data : undefined;
+  return { data: previous, error: undefined, pending: Boolean(path) };
 }
 
 export function ReadState({ pending, error, children }: { pending: boolean; error?: Error; children: ReactNode }) {
@@ -47,6 +49,6 @@ export function ActionForm({ onSubmit, children, label = "Сохранить", c
   </form>;
 }
 
-export function Panel({ title, action, children, className = "" }: { title: string; action?: ReactNode; children: ReactNode; className?: string }) {
-  return <section className={"panel " + className}><div className="panel-head"><h2>{title}</h2>{action}</div>{children}</section>;
+export function Panel({ title, action, children, className = "", spotlight = false }: { spotlight?: boolean; title: string; action?: ReactNode; children: ReactNode; className?: string }) {
+  return <section className={"panel " + className} data-spotlight={spotlight ? "" : undefined}><div className="panel-head"><h2>{title}</h2>{action}</div>{children}</section>;
 }
