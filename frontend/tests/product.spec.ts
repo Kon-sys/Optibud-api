@@ -163,11 +163,19 @@ test("ML-категория и потоковая аналитика после 
   await expect(page.getByText(/ML-модель · \d+%/)).toBeVisible();
   const transactionId = new URL(page.url()).pathname.split("/").at(-1);
   await info.attach("transaction-id", { body: transactionId, contentType: "text/plain" });
+  const operation = await (await page.request.get(base + "/transactions/" + transactionId)).json();
   await checkTotal(1, 1736);
+  await page.route("**/api/households/*/categories", async route => {
+    const response = await route.fetch();
+    await new Promise(resolve => setTimeout(resolve, 500));
+    await route.fulfill({ response });
+  }, { times: 1 });
   await page.getByRole("link", { name: "Изменить", exact: true }).click();
+  await expect(page.getByLabel("Категория")).toHaveValue(operation.category_id);
   await page.getByLabel("Сумма, BYN").fill("19,82");
   await page.getByRole("button", { name: "Сохранить изменения" }).click();
   await expect(page.getByRole("heading", { name: "Детали операции" })).toBeVisible();
+  await expect(page.getByText(/ML-модель · \d+%/)).toBeVisible();
   await checkTotal(1, 1982);
   page.once("dialog", dialog => dialog.accept());
   await page.getByRole("button", { name: "Удалить", exact: true }).click();

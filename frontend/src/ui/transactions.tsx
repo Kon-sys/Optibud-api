@@ -76,12 +76,17 @@ export function TransactionForm({ base, id }: ScreenProps & { id?: string }) {
   const [operationId] = useState(() => typeof crypto === "undefined" || !crypto.randomUUID ? "" : crypto.randomUUID());
   const type = existing.data?.type ?? selectedType;
   const original = useRead<Page<Transaction>>(type === "refund" && !id ? base + "/transactions?type=expense&limit=100" : null);
-  return <Panel title={id ? "Изменить операцию" : "Новая операция"} action={<Link href="/app/transactions">К журналу</Link>}><ReadState {...existing}>
+  const categorisable = type === "income" || type === "expense";
+  const availableCategories = categories.data?.filter(c => c.type === type) ?? [];
+  const categoryId = existing.data?.category_id ?? "";
+  const unavailableCategory = categoryId && !availableCategories.some(category => category.id === categoryId);
+  return <Panel title={id ? "Изменить операцию" : "Новая операция"} action={<Link href="/app/transactions">К журналу</Link>}><ReadState pending={existing.pending || (categorisable && categories.pending)} error={existing.error ?? (categorisable ? categories.error : undefined)}>
     <ActionForm label={id ? "Сохранить изменения" : "Добавить операцию"} className="entry-form" onSubmit={async form => {
+      const category = form.get("category");
       const data = {
         amount_minor: minor(form.get("amount")), operation_date: form.get("date"),
         merchant: String(form.get("merchant") ?? "").trim() || null, description: String(form.get("description") ?? "").trim() || null,
-        ...(type === "income" || type === "expense" ? { category_id: form.get("category") || null } : {}),
+        ...(categorisable && (!id || (category && category !== categoryId)) ? { category_id: category || null } : {}),
       };
       const payload = id ? data : { ...data, id: operationId || crypto.randomUUID(), type, currency: "BYN", original_transaction_id: form.get("original") || null };
       const result = await api<Transaction>(base + "/transactions" + (id ? "/" + id : ""), json(id ? "PATCH" : "POST", payload, existing.data?.version));
@@ -89,7 +94,12 @@ export function TransactionForm({ base, id }: ScreenProps & { id?: string }) {
     }}>
       {!id && <label>Тип операции<select value={type} onChange={e => setType(e.target.value)}>{Object.entries(types).map(([id, title]) => <option value={id} key={id}>{title}</option>)}</select></label>}
       <div className="form-row"><label>Сумма, BYN<input name="amount" inputMode="decimal" defaultValue={amountText(existing.data?.amount_minor ?? null)} placeholder="0,00" required/></label><label>Дата<input name="date" type="date" max={today()} defaultValue={existing.data?.operation_date ?? today()} required/></label></div>
-      {(type === "income" || type === "expense") && <label>Категория<select key={type} name="category" defaultValue={existing.data?.category_id ?? ""}><option value="">Определить автоматически</option>{categories.data?.filter(c => c.type === type).map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
+      {categorisable && <label>Категория<select key={type} name="category" defaultValue={categoryId}>
+        {!id && <option value="">Определить автоматически</option>}
+        {id && !categoryId && <option value="">Выберите категорию</option>}
+        {unavailableCategory && <option value={categoryId}>Текущая категория</option>}
+        {availableCategories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+      </select></label>}
       {type === "refund" && !id && <label>Исходный расход<select name="original" required><option value="">Выберите покупку</option>{original.data?.items.map(row => <option key={row.id} value={row.id}>{row.operation_date} · {row.merchant ?? "Расход"} · {money(row.amount_minor)}</option>)}</select></label>}
       <label>Получатель<input name="merchant" maxLength={120} defaultValue={existing.data?.merchant ?? ""}/></label>
       <label>Описание<textarea name="description" maxLength={500} defaultValue={existing.data?.description ?? ""}/></label>
