@@ -1,0 +1,13 @@
+.env
+backend/.env
+**/__pycache__/
+**/*.pyc
+.git
+.gitignore
+.runtime
+**/node_modules
+**/.venv
+**/.next
+**/test-results
+**/playwright-report
+docs/audit
