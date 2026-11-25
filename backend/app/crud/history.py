@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.core.context import RequestContext
 from app.core.errors import PreconditionRequired, ValidationFailed, field_error
-from app.core.utils import parse_month, today_in, utcnow
+from app.core.utils import add_months, parse_month, today_in, utcnow
 from app.crud._common import add_audit, add_outbox, authorize, ensure_version
 from app.models import HistoryMonth
 
@@ -50,3 +50,18 @@ def count_complete_months(db: Session, household_id) -> int:
     return len(db.execute(
         select(HistoryMonth.month).where(HistoryMonth.household_id == household_id, HistoryMonth.completeness == "complete")
     ).all())
+
+
+def recent_complete_months(db: Session, household_id, before: date, limit: int) -> list[date]:
+    first = add_months(before, -limit)
+    complete = set(db.scalars(select(HistoryMonth.month).where(
+        HistoryMonth.household_id == household_id, HistoryMonth.completeness == "complete",
+        HistoryMonth.month >= first, HistoryMonth.month < before,
+    )))
+    recent = []
+    for step in range(1, limit + 1):
+        month = add_months(before, -step)
+        if month not in complete:
+            break
+        recent.append(month)
+    return recent[::-1]

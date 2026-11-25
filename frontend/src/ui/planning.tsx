@@ -83,7 +83,8 @@ export function BudgetScreen({ base, profile, notify }: ScreenProps) {
   const budget = useRead<Budget>(base + "/budgets/" + month, revision);
   const categories = useRead<Category[]>(base + "/categories");
   const missing = budget.error instanceof ApiError && budget.error.status === 404;
-  return <Panel title="Месячный бюджет" action={<Link href="/app/family">К семье</Link>}>
+  return <Panel title="Месячный бюджет" action={<div className="button-row"><Link href="/app/family">К семье</Link>
+    <a href={"/api" + base + "/exports/budgets"} className="button quiet" download>Экспорт бюджетов CSV</a></div>}>
     <label className="inline">Месяц<input type="month" value={month} onChange={e => e.target.value && setMonth(e.target.value)}/></label>
     <ReadState pending={budget.pending} error={missing ? undefined : budget.error}>
       <div className="signal-list">
@@ -131,7 +132,9 @@ export function Goals({ base, profile, notify, id }: ScreenProps & { id?: string
     </>}
     <h3>История накоплений</h3><ReadState {...contributions}><ul className="activity-list">{contributions.data?.items.map(row => <li className="member-row" key={row.id}>{row.occurred_on} {row.note}<strong>{money(row.signed_amount_minor)}</strong></li>)}</ul></ReadState>
   </>}</ReadState></Panel>;
-  return <Panel title="Планы и накопления" action={owner(profile) && <Link className="button" href="/app/goals/new">Новая цель</Link>}><ReadState {...goals}>
+  return <Panel title="Планы и накопления" action={<div className="button-row">
+    <a href={"/api" + base + "/exports/goals"} className="button quiet" download>Экспорт целей CSV</a>
+    {owner(profile) && <Link className="button" href="/app/goals/new">Новая цель</Link>}</div>}><ReadState {...goals}>
     {goals.data?.items.length ? <ul className="goal-mini">{goals.data.items.map(g => <li key={g.id}><Link href={"/app/goals/" + g.id}>{g.title}</Link><progress aria-label={g.title} value={Math.min(100, g.progress_percent)} max="100"/><small>{money(g.accumulated_minor)} из {money(g.target_minor)} · {g.target_date}</small></li>)}</ul> : <p className="empty">Финансовых целей пока нет.</p>}
   </ReadState></Panel>;
 }

@@ -81,8 +81,14 @@ def train_once():
             return
         run.status = "running"
         job_id, count = run.id, run.statistics["requested_rows"]
+        batches = db.scalars(select(PipelineRun).where(
+            PipelineRun.kind == "synthetic", PipelineRun.status == "complete",
+        ).order_by(PipelineRun.finished_at.desc()).limit(100))
+        dataset_run_id = next((row.statistics["dataset_run_id"] for row in batches
+                               if row.statistics.get("requested_rows") == count and row.statistics.get("dataset_run_id")), None)
     try:
-        result = get_json(os.environ["ML_URL"], "/train", {"count": count}, timeout=180, internal=True)
+        result = get_json(os.environ["ML_URL"], "/train", {"count": count, "dataset_run_id": dataset_run_id},
+                          timeout=180, internal=True)
         status = "complete"
     except (OSError, KeyError, ValueError) as error:
         result, status = {"error": "Модели не обучены. Проверьте наличие Bronze, Silver и Gold заданного набора.",

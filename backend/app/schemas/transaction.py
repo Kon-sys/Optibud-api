@@ -48,6 +48,7 @@ class TransactionOut(OutModel):
     source: str
     categorization_method: str
     category_confidence: Decimal | None
+    category_model_version: str | None
     version: int
     created_at: datetime
     updated_at: datetime

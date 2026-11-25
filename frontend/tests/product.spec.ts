@@ -41,6 +41,9 @@ test("Регистрация, почта, семья, бюджет, операц
   await page.getByLabel("Название семьи").fill("Семья для проверки");
   await page.getByRole("button", { name: "Создать семью" }).click();
   await expect(page.getByText("Баланс за период")).toBeVisible();
+  expect((await page.request.get("/api/admin/system")).status()).toBe(403);
+  await page.goto("/app/analytics/forecast");
+  await expect(page.getByText("Нужно не менее трёх подтверждённых месяцев подряд.")).toBeVisible();
   await page.goto("/app/family/budget");
   await page.getByLabel("Общий лимит, BYN").fill("1600,00");
   await page.getByRole("button", { name: "Сохранить бюджет" }).click();
@@ -81,6 +84,7 @@ test("Обзор демо-аккаунта на пяти ширинах и ад�
     await page.setViewportSize({ width, height: 900 });
     await expect(page.getByText("Баланс за период")).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await expect(page.locator("main .skeleton")).toHaveCount(0);
     if (width === 390 || width === 1440) await page.screenshot({ path: info.outputPath("overview-" + width + ".png"), fullPage: true });
   }
   await page.getByRole("link", { name: "Система", exact: true }).click();
@@ -100,13 +104,14 @@ test("Зашифрованная очередь отправляется пос�
   await page.getByRole("button", { name: "Открыть локальное хранилище" }).click();
   await expect(page.getByLabel("Сумма, BYN")).toBeVisible();
   await page.getByLabel("Сумма, BYN").fill("1,23");
-  await page.getByLabel("Получатель").fill("Офлайн-проверка");
+  const merchant = "Офлайн-проверка " + Date.now();
+  await page.getByLabel("Получатель").fill(merchant);
   await page.getByRole("button", { name: "Добавить в очередь" }).click();
   await expect(page.getByRole("heading", { name: "Ожидают отправки: 1" })).toBeVisible();
   await context.setOffline(false);
   await page.getByRole("button", { name: "Синхронизировать" }).click();
   await expect(page.getByRole("heading", { name: "Ожидают отправки: 0" })).toBeVisible();
-  await expect(page.getByText("Офлайн-проверка")).toBeVisible();
+  await expect(page.getByText(merchant)).toBeVisible();
 });
 
 test("Восстановление пароля через Mailpit", async ({ page, request }) => {
@@ -128,4 +133,93 @@ test("Восстановление пароля через Mailpit", async ({ pa
   await page.getByRole("button", { name: "Сохранить пароль" }).click();
   await expect(page.getByText("Теперь можно войти", { exact: false })).toBeVisible();
   await login(page, email, "Сменённый-Пароль-2026");
+});
+
+test("ML-категория и потоковая аналитика после изменения и удаления", async ({ page }, info) => {
+  test.setTimeout(300_000);
+  const password = process.env.OPTIBUD_DEMO_PASSWORD ?? readFileSync("../.runtime/demo-password", "utf8").trim();
+  await login(page, "demo@optibud.local", password);
+  const family = await (await page.request.get("/api/households/current")).json();
+  const base = "/api/households/" + family.id;
+  const month = "2023-02";
+  const processed = () => page.request.get(base + "/analytics/processed?month=" + month);
+  async function checkTotal(operations: number, total: number) {
+    await expect.poll(async () => {
+      const response = await processed();
+      return { status: response.status(), ...await response.json() };
+    }, { timeout: 80_000, intervals: [1000, 2500] }).toMatchObject({
+      status: 200, available: true, operations, net_expense_minor: total,
+    });
+    const summary = await page.request.get(base + "/analytics/summary?from=2023-02-01&to=2023-02-28");
+    expect(summary.ok()).toBe(true);
+    expect(await summary.json()).toMatchObject({ net_expense_minor: total });
+  }
+  await page.goto("/app/transactions/new");
+  await page.getByLabel("Сумма, BYN").fill("17,36");
+  await page.getByLabel("Дата", { exact: true }).fill(month + "-15");
+  await page.getByLabel("Получатель").fill("прокат коньков");
+  await page.getByRole("button", { name: "Добавить операцию" }).click();
+  await expect(page.getByRole("heading", { name: "Детали операции" })).toBeVisible();
+  await expect(page.getByText(/ML-модель · \d+%/)).toBeVisible();
+  const transactionId = new URL(page.url()).pathname.split("/").at(-1);
+  await info.attach("transaction-id", { body: transactionId, contentType: "text/plain" });
+  await checkTotal(1, 1736);
+  await page.getByRole("link", { name: "Изменить", exact: true }).click();
+  await page.getByLabel("Сумма, BYN").fill("19,82");
+  await page.getByRole("button", { name: "Сохранить изменения" }).click();
+  await expect(page.getByRole("heading", { name: "Детали операции" })).toBeVisible();
+  await checkTotal(1, 1982);
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Удалить", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Журнал операций" })).toBeVisible();
+  await checkTotal(0, 0);
+});
+
+test("Основные страницы демо в светлой и тёмной теме, интервалы и CSV", async ({ page }, info) => {
+  const password = process.env.OPTIBUD_DEMO_PASSWORD ?? readFileSync("../.runtime/demo-password", "utf8").trim();
+  await login(page, "demo@optibud.local", password);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Тёмная тема" }).click();
+  const screens = [
+    ["/app/overview", "Динамика по дням"],
+    ["/app/transactions", "Журнал операций"],
+    ["/app/analytics/expenses", "Структура расходов"],
+    ["/app/analytics/forecast", "Прогноз на следующий месяц"],
+    ["/app/analytics/anomalies", "Необычные операции"],
+    ["/app/analytics/recommendations", "Рекомендации"],
+    ["/app/analytics/comparison", "Сравнение с похожими семьями"],
+    ["/app/family", "Категории"],
+    ["/app/family/budget", "Месячный бюджет"],
+    ["/app/goals", "Планы и накопления"],
+    ["/app/assistant", "Финансовый помощник"],
+    ["/app/notifications", "Центр уведомлений"],
+    ["/app/settings", "Активные сеансы"],
+    ["/app/admin", "Последние обработки"],
+  ];
+  for (const [path, heading] of screens) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: heading, exact: true }).last()).toBeVisible();
+    await expect(page.locator(".workspace")).toHaveAttribute("data-theme", "dark");
+    await expect(page.locator("main .skeleton")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), path).toBe(true);
+    if (["/app/overview", "/app/analytics/forecast", "/app/goals", "/app/assistant", "/app/admin"].includes(path)) {
+      await page.screenshot({ path: info.outputPath(path.split("/").at(-1) + "-dark.png"), fullPage: true });
+    }
+    if (path.endsWith("forecast")) {
+      await expect(page.getByText(/Интервал 80/)).toHaveCount(2);
+      await page.getByText("Качество прогноза на прошлых месяцах").click();
+      await expect(page.getByRole("columnheader", { name: "WAPE" })).toBeVisible();
+    }
+    if (path.endsWith("anomalies")) await expect(page.getByText(/Статистическое отклонение|Обнаружено ML-моделью/).first()).toBeVisible();
+    if (["/app/family/budget", "/app/goals"].includes(path)) {
+      const link = page.getByRole("link", { name: /^Экспорт .* CSV$/ });
+      const href = await link.getAttribute("href");
+      const response = await page.request.get(href!);
+      expect(response.ok()).toBe(true);
+      expect(response.headers()["content-type"]).toContain("text/csv");
+      expect((await response.text()).split("\n").length).toBeGreaterThan(2);
+    }
+  }
+  await page.getByRole("button", { name: "Светлая тема" }).click();
+  await expect(page.locator(".workspace")).toHaveAttribute("data-theme", "light");
 });

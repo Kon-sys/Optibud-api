@@ -68,19 +68,71 @@ export function Notifications({ notify }: Notify) {
   }}>Прочитано</button>}</li>)}</ul> : <p className="empty">Новых уведомлений нет.</p>}</ReadState></Panel>;
 }
 
-type Run = { id: string; kind: string; status: string; statistics: Record<string, unknown>; created_at: string };
-type System = { services: Record<string, string>; runs: Run[]; models: Record<string, unknown>[] };
+type Run = { id: string; kind: string; status: string; statistics: Record<string, unknown> | null; created_at: string };
+type Model = { name: string; version: string; trained_at: string; metrics: Record<string, unknown>; config: { source?: { synthetic?: boolean } } };
+type System = { services: Record<string, string>; runs: Run[]; models: Model[]; last_stream_at: string | null; spark_heartbeat_at: string | null };
+
+const dateTime = new Intl.DateTimeFormat("ru-BY", { dateStyle: "short", timeStyle: "short" });
+const quantity = new Intl.NumberFormat("ru-BY", { maximumFractionDigits: 2 });
+const percentage = new Intl.NumberFormat("ru-BY", { style: "percent", maximumFractionDigits: 1 });
+const runLabels: Record<string, string> = { stream: "Поток", synthetic: "Пакетная обработка", train: "Обучение" };
+const stateLabels: Record<string, string> = { complete: "Готово", failed: "Ошибка", running: "Выполняется", queued: "В очереди", pending: "В очереди" };
+const modelLabels: Record<string, string> = { categorization: "Категоризация", isolation: "Isolation Forest", clusters: "Кластеризация" };
+const runMetrics: [string, string, string?][] = [
+  ["events", "Входные события"], ["bronze_rows", "Строки Bronze"], ["silver_rows", "Строки Silver"],
+  ["gold_rows", "Агрегаты Gold"], ["duplicates", "Дубликаты"], ["rejected", "Отклонено"],
+  ["seconds", "Обработка", " с"], ["rows_per_second", "Пропускная способность", " строк/с"],
+  ["batch_seconds", "Весь пакет", " с"], ["batch_rows_per_second", "Весь пакет", " строк/с"],
+  ["input_bytes", "Вход", " байт"], ["bronze_bytes", "Объём Bronze", " байт"],
+  ["silver_bytes", "Объём Silver", " байт"], ["gold_bytes", "Объём Gold", " байт"],
+];
+const qualityMetrics: [string, string, boolean?][] = [
+  ["accuracy", "Доля верных ответов", true], ["macro_f1", "Macro-F1"],
+  ["precision", "Точность принятых прогнозов", true], ["coverage", "Покрытие", true],
+  ["recall", "Полнота", true], ["f1", "F1"], ["silhouette", "Коэффициент силуэта"],
+  ["davies_bouldin", "Дэвис — Болдин"], ["calinski_harabasz", "Калински — Харабаш"],
+  ["stability_mean_ari", "Устойчивость (ARI)"],
+];
+
+function RunDetails({ run }: { run: Run }) {
+  const stats = run.statistics ?? {};
+  return <article><h3>{runLabels[run.kind] ?? run.kind} · {stateLabels[run.status] ?? run.status}</h3>
+    <p className="muted">{dateTime.format(new Date(run.created_at))}</p>
+    <dl className="admin-metrics">{runMetrics.map(([key, label, unit]) => {
+      const value = stats[key];
+      return typeof value === "number" && <div key={key}><dt>{label}</dt><dd>{quantity.format(value)}{unit}</dd></div>;
+    })}</dl>
+    {run.status === "failed" && typeof stats.error === "string" && <p role="status">{stats.error}</p>}
+  </article>;
+}
+
+function ModelDetails({ model }: { model: Model }) {
+  const measured = model.metrics.isolation_forest;
+  const scores = measured && typeof measured === "object" ? { ...model.metrics, ...measured } : model.metrics;
+  return <article><h3>{modelLabels[model.name] ?? model.name}</h3>
+    <p className="muted">{model.version} · {dateTime.format(new Date(model.trained_at))}</p>
+    <dl className="admin-metrics">{qualityMetrics.map(([key, label, percent]) => {
+      const value = scores[key];
+      return typeof value === "number" && <div key={key}><dt>{measured && key === "precision" ? "Точность" : label}</dt>
+        <dd>{(percent ? percentage : quantity).format(value)}</dd></div>;
+    })}</dl>
+    <details><summary>Данные обучения и проверки</summary><pre>{JSON.stringify({ metrics: model.metrics, config: model.config }, null, 2)}</pre></details>
+  </article>;
+}
 
 export function Admin({ notify }: Notify) {
   const [revision, setRevision] = useState(0);
   const status = useRead<System>("/admin/system", revision);
   return <ReadState {...status}>{status.data && <div className="dash-grid">
-    <Panel title="Состояние сервисов" action={<button className="quiet" onClick={() => setRevision(v => v + 1)}>Обновить</button>}><div className="signal-list">{Object.entries(status.data.services).map(([key, value]) => <div key={key}>{key}<strong>{value}</strong></div>)}</div></Panel>
+    <Panel title="Состояние сервисов" action={<button className="quiet" onClick={() => setRevision(v => v + 1)}>Обновить</button>}><div className="signal-list">{Object.entries(status.data.services).map(([key, value]) => <div key={key}>{key}<strong>{value}</strong></div>)}
+      <div>Последний сигнал Spark<strong>{status.data.spark_heartbeat_at ? dateTime.format(new Date(status.data.spark_heartbeat_at)) : "Ожидается"}</strong></div>
+      <div>Последняя потоковая обработка<strong>{status.data.last_stream_at ? dateTime.format(new Date(status.data.last_stream_at)) : "Ожидается"}</strong></div>
+    </div></Panel>
     <Panel title="Запустить обработку"><ActionForm label="Поставить задачу" onSubmit={async data => {
       await api("/admin/jobs", json("POST", { kind: data.get("kind"), count: Number(data.get("count")) }));
       setRevision(v => v + 1); notify("Задача принята.");
     }}><label>Задание<select name="kind"><option value="synthetic">Синтетический конвейер</option><option value="train">Обучение моделей</option></select></label><label>Количество записей<input name="count" type="number" min="1000" max="1000000" defaultValue="10000" required/></label></ActionForm></Panel>
-    <Panel title="Последние обработки"><div className="rows">{status.data.runs.map(row => <article key={row.id}><h3>{row.kind} · {row.status}</h3><pre>{JSON.stringify(row.statistics, null, 2)}</pre></article>)}</div></Panel>
-    <Panel title="Модели"><div className="rows">{status.data.models.map((model, key) => <pre key={key}>{JSON.stringify(model, null, 2)}</pre>)}</div></Panel>
+    <Panel title="Последние обработки"><div className="rows">{status.data.runs.map(row => <RunDetails key={row.id} run={row}/>)}</div></Panel>
+    <Panel title="Модели"><div className="rows">{status.data.models.map(model => <ModelDetails key={model.name} model={model}/>)}</div></Panel>
   </div>}</ReadState>;
 }

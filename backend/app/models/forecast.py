@@ -1,7 +1,7 @@
 import uuid
 from sqlalchemy import Column, String, BigInteger, Float, ForeignKey, Date, DateTime, func
 from sqlalchemy.dialects.postgresql import UUID
-from app.models.base import Base
+from app.models.base import Base, JSONType
 
 class Forecast(Base):
     __tablename__ = "forecasts"
@@ -12,6 +12,9 @@ class Forecast(Base):
     status = Column(String(20), nullable=False, default="current")  # current, stale, experimental
     predicted_minor = Column(BigInteger, nullable=False)
     predicted_income_minor = Column(BigInteger, nullable=True)
+    evaluation = Column(JSONType, nullable=True)
+    income_lower_minor = Column(BigInteger, nullable=True)
+    income_upper_minor = Column(BigInteger, nullable=True)
     lower_minor = Column(BigInteger, nullable=True)
     upper_minor = Column(BigInteger, nullable=True)
     interval_level = Column(Float, nullable=True)

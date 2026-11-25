@@ -59,6 +59,9 @@ class ForecastView(BaseModel):
     target_month: date
     predicted_minor: int | None = None
     predicted_income_minor: int | None = None
+    income_lower_minor: int | None = None
+    income_upper_minor: int | None = None
+    evaluation: dict | None = None
     lower_minor: int | None = None
     upper_minor: int | None = None
     interval_level: float | None = None

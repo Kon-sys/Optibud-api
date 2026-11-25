@@ -197,7 +197,9 @@ def create_transaction(
                     }, timeout=0.4, internal=True)
                     category_confidence = prediction.get("confidence")
                     category_model_version = prediction.get("version")
-                    if category_confidence is not None and category_confidence >= 0.8:
+                    if prediction.get("accepted", category_confidence is not None and category_confidence >= 0.8) and (
+                        prediction.get("dataset_kind") != "synthetic" or os.getenv("APP_ENV") == "local"
+                    ):
                         candidate = get_system_category(db, prediction["code"])
                         if candidate and candidate.type == tx_type and not candidate.is_archived:
                             category_id, method = candidate.id, CategorizationMethod.MODEL.value

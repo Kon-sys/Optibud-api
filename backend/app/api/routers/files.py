@@ -5,7 +5,7 @@ from typing import Literal
 import uuid
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -15,7 +15,7 @@ from app.core.errors import NotFound, ValidationFailed
 from app.core.utils import utcnow
 from app.crud._common import add_outbox, authorize
 from app.crud.csv_io import MAX_BYTES, OPTIONAL, REQUIRED, analyze, commit_batch, safe_cell
-from app.models import ImportBatch, Transaction
+from app.models import Budget, FinancialGoal, GoalContribution, ImportBatch, Transaction
 
 router = APIRouter(prefix="/households/{h}", tags=["csv"])
 
@@ -137,3 +137,35 @@ def export_transactions(ctx=Depends(get_household_ctx), db=Depends(get_db)):
         writer.writerow([row.id, row.operation_date, row.type, f"{whole}.{fraction:02d}", row.currency,
                          row.category_id, safe_cell(row.merchant), safe_cell(row.description)])
     return download(stream.getvalue(), "optibud-transactions.csv")
+
+
+@router.get("/exports/budgets")
+def export_budgets(ctx=Depends(get_household_ctx), db=Depends(get_db)):
+    authorize(db, ctx)
+    budgets = db.scalars(select(Budget).where(Budget.household_id == ctx.household_id).order_by(Budget.month)).all()
+    stream = StringIO()
+    writer = csv.writer(stream)
+    writer.writerow(["month", "currency", "total_limit_minor", "planned_income_minor", "category_id", "category_limit_minor"])
+    for budget in budgets:
+        header = [budget.month.strftime("%Y-%m"), budget.currency, budget.total_limit_minor, budget.planned_income_minor]
+        writer.writerow([*header, None, None])
+        for limit in sorted(budget.limits, key=lambda row: row.category_id):
+            writer.writerow([budget.month.strftime("%Y-%m"), budget.currency, None, None, limit.category_id, limit.limit_minor])
+    return download(stream.getvalue(), "optibud-budgets.csv")
+
+
+@router.get("/exports/goals")
+def export_goals(ctx=Depends(get_household_ctx), db=Depends(get_db)):
+    authorize(db, ctx)
+    balances = select(GoalContribution.goal_id, func.sum(GoalContribution.signed_amount_minor).label("amount")).where(
+        GoalContribution.household_id == ctx.household_id,
+    ).group_by(GoalContribution.goal_id).subquery()
+    rows = db.execute(select(FinancialGoal, func.coalesce(balances.c.amount, 0)).outerjoin(
+        balances, balances.c.goal_id == FinancialGoal.id,
+    ).where(FinancialGoal.household_id == ctx.household_id).order_by(FinancialGoal.target_date, FinancialGoal.id))
+    stream = StringIO()
+    writer = csv.writer(stream)
+    writer.writerow(["id", "title", "target_date", "status", "currency", "target_minor", "accumulated_minor"])
+    writer.writerows((goal.id, safe_cell(goal.title), goal.target_date, goal.status, "BYN", goal.target_minor, balance)
+                     for goal, balance in rows)
+    return download(stream.getvalue(), "optibud-goals.csv")

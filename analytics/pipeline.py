@@ -2,8 +2,10 @@ import argparse
 import json
 import os
 from pathlib import Path
+from threading import Event, Thread
 from time import perf_counter
 from urllib.request import Request, urlopen
+from uuid import UUID
 
 from generate import generate
 
@@ -51,9 +53,15 @@ def parquet_bytes(path):
     return sum(file.stat().st_size for file in path.rglob("*.parquet"))
 
 
-def build_gold(spark, root, *, input_count, duplicates, rejected, publish=False):
+def build_gold(spark, root, *, input_count, duplicates, rejected, publish=False, batch_id=None):
     started = perf_counter()
     bronze = spark.read.option("recursiveFileLookup", "true").parquet(str(root / "bronze"))
+    if batch_id is not None:
+        batch_path = f"/batch-{batch_id:020}/"
+        from_current_batch = F.input_file_name().contains(batch_path)
+        current_ids = bronze.where(from_current_batch).select("event_id")
+        historical_ids = bronze.where(~from_current_batch).select("event_id")
+        duplicates += current_ids.join(historical_ids, "event_id", "left_semi").count()
     versions = bronze.where(F.col("household_key").isNotNull()).groupBy("household_key").agg(
         F.max("data_version").alias("data_version"),
     )
@@ -74,6 +82,7 @@ def build_gold(spark, root, *, input_count, duplicates, rejected, publish=False)
     gold.coalesce(2).write.mode("overwrite").partitionBy("month").parquet(str(root / "gold"))
     statistics = {
         "events": input_count, "rejected": rejected, "duplicates": duplicates,
+        "bronze_rows": bronze.count(),
         "silver_rows": hydrated.count(),
         "gold_rows": spark.read.parquet(str(root / "gold")).count(),
         "seconds": round(perf_counter() - started, 2),
@@ -86,10 +95,16 @@ def build_gold(spark, root, *, input_count, duplicates, rejected, publish=False)
     print(json.dumps(statistics), flush=True)
     if publish:
         batches = []
+        prior_months = distinct.where(
+            ~F.coalesce(F.col("synthetic"), F.lit(False)) & F.col("operation_date").isNotNull()
+        ).select("household_key", F.substring("operation_date", 1, 7).alias("month")).distinct()
         live = gold.where(~F.coalesce(F.col("synthetic"), F.lit(False))).groupBy(
             "household_key", "month", "data_version",
-        ).agg(F.collect_list(F.struct("category_id", "operations", "income_minor", "gross_expense_minor",
-                                      "refund_minor", "net_expense_minor")).alias("categories"))
+        ).agg(F.sort_array(F.collect_list(F.struct("category_id", "operations", "income_minor", "gross_expense_minor",
+                                                   "refund_minor", "net_expense_minor"))).alias("categories"))
+        empty_months = prior_months.join(live.select("household_key", "month"), ["household_key", "month"], "left_anti")
+        empty_months = empty_months.join(versions, "household_key").withColumn("categories", F.array())
+        live = live.unionByName(empty_months)
         for row in live.toLocalIterator():
             batches.append(row.asDict(recursive=True))
             if len(batches) >= 400:
@@ -110,6 +125,7 @@ def send(path, payload):
 
 
 def batch(spark, source, root):
+    started = perf_counter()
     root.mkdir(parents=True, exist_ok=True)
     data = quality(spark.read.schema(schema).json(str(source))).cache()
     good = data.where("valid").drop("valid")
@@ -121,7 +137,12 @@ def batch(spark, source, root):
         raise ValueError("В наборе нет валидных событий")
     bronze_write(events, root, 0)
     try:
-        return build_gold(spark, root, input_count=count, duplicates=valid_count - unique_count, rejected=count - valid_count)
+        result = build_gold(spark, root, input_count=count, duplicates=valid_count - unique_count, rejected=count - valid_count)
+        elapsed = perf_counter() - started
+        result.update(batch_seconds=round(elapsed, 3), input_bytes=source.stat().st_size,
+                      batch_rows_per_second=round(count / elapsed, 2))
+        (root / "metrics.json").write_text(json.dumps(result), encoding="utf8")
+        return result
     finally:
         data.unpersist()
 
@@ -151,27 +172,53 @@ def stream(spark, root):
             bronze_write(distinct, root, batch_id)
             if distinct.where(F.col("kind") == "TransactionChanged").count() or (root / "silver").exists():
                 build_gold(spark, root, input_count=incoming, duplicates=incoming - unique_count - rejected,
-                           rejected=rejected, publish=True)
+                           rejected=rejected, publish=True, batch_id=batch_id)
         jobs = distinct.where(F.col("kind") == "PipelineRequested").select("pipeline_id", "requested_rows").dropDuplicates().collect()
         data.unpersist()
         for row in jobs:
             if not row.pipeline_id or row.requested_rows is None or not 1000 <= row.requested_rows <= 1_000_000:
                 continue
-            ticket = {"kind": "synthetic", "id": row.pipeline_id}
-            send("/internal/pipeline/runs", ticket | {"status": "running", "statistics": {"stage": "generation"}})
-            directory = root.parent / f"synthetic-{row.requested_rows}"
             try:
-                source = directory / "input.jsonl"
-                generate(source, count=row.requested_rows, seed=36)
-                send("/internal/pipeline/runs", ticket | {"status": "running", "statistics": {"stage": "spark_batch"}})
-                stats = batch(spark, source, directory)
-                send("/internal/pipeline/runs", ticket | {"status": "complete", "statistics": stats | {"stage": "published"}})
+                run_id = str(UUID(row.pipeline_id))
+            except ValueError:
+                continue
+            ticket = {"kind": "synthetic", "id": run_id}
+            directory = root.parent / f"synthetic-{row.requested_rows}" / "runs" / run_id
+            try:
+                measurements = directory / "metrics.json"
+                if measurements.is_file():
+                    stats = json.loads(measurements.read_text())
+                    if "batch_seconds" not in stats:
+                        stats = batch(spark, directory / "input.jsonl", directory)
+                else:
+                    send("/internal/pipeline/runs", ticket | {"status": "running", "statistics": {"stage": "generation"}})
+                    source = directory / "input.jsonl"
+                    generate(source, count=row.requested_rows, seed=36)
+                    send("/internal/pipeline/runs", ticket | {"status": "running", "statistics": {"stage": "spark_batch"}})
+                    stats = batch(spark, source, directory)
+                send("/internal/pipeline/runs", ticket | {
+                    "status": "complete", "statistics": stats | {"stage": "published", "dataset_run_id": run_id},
+                })
             except Exception as exc:
                 send("/internal/pipeline/runs", ticket | {"status": "failed", "statistics": {"error": type(exc).__name__}})
 
     query = (events.writeStream.foreachBatch(process).option("checkpointLocation", str(root / "checkpoint"))
              .trigger(processingTime="15 seconds").start())
-    query.awaitTermination()
+    stopped = Event()
+
+    def heartbeat():
+        while not stopped.is_set():
+            try:
+                send("/internal/pipeline/heartbeat", {"query_id": str(query.id), "active": query.isActive})
+            except (OSError, ValueError):
+                pass
+            stopped.wait(20)
+
+    Thread(target=heartbeat, daemon=True).start()
+    try:
+        query.awaitTermination()
+    finally:
+        stopped.set()
 
 
 if __name__ == "__main__":

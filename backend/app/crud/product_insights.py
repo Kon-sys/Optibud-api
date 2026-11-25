@@ -12,20 +12,23 @@ from app.core.connectors import get_json
 from app.core.utils import add_months, first_day_of_month, last_day_of_month, today_in, utcnow
 from app.crud import analytics, insights
 from app.crud._common import add_outbox
+from app.crud.history import recent_complete_months
 from app.crud.notification import create_notification
-from app.models import AnalyticsSnapshot, Anomaly, Budget, Forecast, HistoryMonth, HouseholdMember, Recommendation, Transaction
+from app.models import AnalyticsSnapshot, Anomaly, Budget, Forecast, HouseholdMember, Recommendation, Transaction
 
 logger = logging.getLogger(__name__)
 
 
-def predict(values):
-    if len(values) < 3:
-        return None
-    base = max(0, round(sum(values[-3:]) / 3))
+def predict_series(series):
     try:
-        return get_json(os.environ["ML_URL"], "/forecast", {"values": values}, timeout=4, internal=True)
-    except (OSError, URLError, KeyError, ValueError):
-        return {"point_minor": base, "method": "baseline", "lower_minor": None, "upper_minor": None, "metrics": {}}
+        results = get_json(os.environ["ML_URL"], "/forecast/batch", {"series": series, "horizon": 2}, timeout=8, internal=True)
+        if set(results) != set(series) or any(not result.get("available") for result in results.values()):
+            raise ValueError("Неполный прогноз")
+        return results, "rolling-origin-v2"
+    except (OSError, KeyError, ValueError, TypeError):
+        return {key: {"point_minor": max(0, round(sum(values[-3:]) / 3)), "method": "baseline",
+                      "lower_minor": None, "upper_minor": None, "metrics": {}}
+                for key, values in series.items()}, "baseline-v1"
 
 
 def period_data(db, household_id, start, end, data_version=None):
@@ -53,22 +56,13 @@ def alert(db, household_id, kind, key, title):
 def recalculate(db, household):
     start_now = first_day_of_month(today_in(household.timezone))
     target_month = add_months(start_now, 1)
-    complete = set(db.scalars(select(HistoryMonth.month).where(
-        HistoryMonth.household_id == household.id, HistoryMonth.completeness == "complete", HistoryMonth.month < start_now,
-    )))
-    months = [add_months(start_now, -step) for step in range(1, 25)]
-    recent = []
-    for month in months:
-        if month not in complete:
-            break
-        recent.append(month)
-    recent.reverse()
+    recent = recent_complete_months(db, household.id, start_now, 24)
     version = int(household.data_version)
     forecast = None
     if len(recent) >= 3:
         existing = db.scalar(select(Forecast).where(
             Forecast.household_id == household.id, Forecast.target_month == target_month,
-            Forecast.status == "current", Forecast.data_version == version,
+            Forecast.status == "current", Forecast.data_version == version, Forecast.model_version.like("%-rolling-origin-v2"),
         ))
         if existing is not None:
             forecast = existing
@@ -79,23 +73,33 @@ def recalculate(db, household):
                 for category, income, net in period_data(db, household.id, month, last_day_of_month(month), version):
                     incomes[index] += income
                     expenses[category][index] += net
-            totals = [sum(max(0, amounts[i]) for amounts in expenses.values()) for i in range(len(recent))]
-            result = predict(totals)
-            income = predict(incomes)
+            totals = [sum(values[i] for values in expenses.values()) for i in range(len(recent))]
+            category_ids = sorted(
+                (key for key, values in expenses.items() if key is not None and any(values)),
+                key=lambda key: (-sum(abs(amount) for amount in expenses[key]), str(key)),
+            )[:50]
+            series = {"expenses": totals, "income": incomes} | {str(key): expenses[key] for key in category_ids}
+            forecasts, method_version = predict_series(series)
+            result, income = forecasts["expenses"], forecasts["income"]
             total = result["point_minor"]
-            weights = {category: max(0, sum(values[-3:])) for category, values in expenses.items()}
+            weights = {key: forecasts[str(key)]["point_minor"] for key in category_ids}
             denom = sum(weights.values())
             categorized = []
-            if denom and None not in weights and weights:
+            # Categories account for the entire forecast only if no expense is unassigned or truncated.
+            complete_categories = all(not any(values) or key in weights for key, values in expenses.items())
+            if denom and complete_categories:
                 allocated = 0
-                for index, category in enumerate(sorted(weights, key=str)):
+                for index, category in enumerate(weights):
                     amount = total * weights[category] // denom if index < len(weights) - 1 else total - allocated
                     allocated += amount
                     categorized.append({"category_id": category, "predicted_minor": amount})
             forecast = insights.create_forecast(
                 db, household.id, target_month=target_month, predicted_minor=total, categories=categorized,
                 predicted_income_minor=income["point_minor"], lower_minor=result["lower_minor"], upper_minor=result["upper_minor"],
-                interval_level=.8 if result["lower_minor"] is not None else None, model_version=f"{result['method']}-v1",
+                income_lower_minor=income["lower_minor"], income_upper_minor=income["upper_minor"],
+                evaluation=({key: {"method": value["method"], "metrics": value["metrics"]}
+                             for key, value in forecasts.items()} if method_version == "rolling-origin-v2" else None),
+                interval_level=result.get("interval_level"), model_version=f"{result['method']}-{method_version}",
                 data_version=version, history_start=recent[0], history_end=recent[-1],
             )
             add_outbox(db, event_type="ForecastCreated", aggregate_id=forecast.id, household_id=household.id,
@@ -113,39 +117,63 @@ def check_anomalies(db, household):
         Transaction.amount_minor, Transaction.version).where(Transaction.household_id == household.id,
         Transaction.type == "expense", Transaction.deleted_at.is_(None), Transaction.operation_date >= start,
     ).order_by(Transaction.operation_date, Transaction.created_at, Transaction.id)).all()
-    scores = defaultdict(deque)
-    active_keys = set()
+    histories = defaultdict(deque)
+    observations = []
     for row in transactions:
-        history = scores[row.category_id]
+        history = histories[row.category_id]
         limit = row.operation_date - timedelta(days=90)
         while history and history[0][0] < limit:
             history.popleft()
-        if len(history) >= 20 and row.operation_date >= end - timedelta(days=90):
-            amounts = [amount for _, amount in history]
-            mid = median(amounts)
-            mad = median(abs(amount - mid) for amount in amounts)
-            threshold = max(mid * 2, mid + 4 * 1.4826 * mad)
-            if row.amount_minor > threshold:
-                key = f"mad:{row.id}:{row.version}"
-                active_keys.add(key)
-                anomaly, made = insights.create_anomaly(
-                    db, household.id, dedup_key=key, transaction_id=row.id, category_id=row.category_id,
-                    period_start=limit, period_end=row.operation_date, rule_code="expense_mad_v1",
-                    actual_minor=row.amount_minor, baseline_minor=round(mid),
-                    explanation="Необычно высокий расход по сравнению с этой категорией за предыдущие 90 дней.",
-                )
-                if not made and anomaly.status == "resolved":
-                    anomaly.status = "active"
-                if made:
-                    add_outbox(db, event_type="AnomalyDetected", household_id=household.id, aggregate_id=anomaly.id,
-                               payload={"data_version": int(household.data_version)})
-                    alert(db, household.id, "anomaly", key, "Обнаружен необычный расход")
+        prior = [amount for day, amount in history if day < row.operation_date]
+        if len(prior) >= 20 and row.operation_date >= end - timedelta(days=90):
+            center = median(prior)
+            mad = median(abs(amount - center) for amount in prior)
+            observations.append((row, limit, center, mad))
         history.append((row.operation_date, row.amount_minor))
+
+    result = {}
+    candidates = [entry for entry in observations if entry[0].amount_minor <= max(entry[2] * 2, entry[2] + 4 * 1.4826 * entry[3])][-1000:]
+    try:
+        if candidates:
+            scored = get_json(os.environ["ML_URL"], "/anomalies/score", {"observations": [
+                {"amount_minor": row.amount_minor, "median_minor": center, "mad_minor": mad}
+                for row, _, center, mad in candidates
+            ]}, timeout=4, internal=True)
+            if scored.get("available") and len(scored["results"]) == len(candidates):
+                result = {(row.id, row.version): prediction["anomaly"]
+                          for (row, *_), prediction in zip(candidates, scored["results"])}
+    except (OSError, KeyError, ValueError, TypeError):
+        pass
+
+    active_keys = set()
+    for row, limit, center, mad in observations:
+        if row.amount_minor > max(center * 2, center + 4 * 1.4826 * mad):
+            key, rule = f"mad:{row.id}:{row.version}", "expense_mad_v1"
+            explanation = "Сумма выше порога, рассчитанного по медиане и разбросу расходов этой категории за предыдущие 90 дней."
+        elif result.get((row.id, row.version)):
+            key, rule = f"iforest:{row.id}:{row.version}", "expense_isolation_v2"
+            explanation = "Isolation Forest обнаружил нетипичное отклонение от предыдущих расходов этой категории."
+        else:
+            continue
+        active_keys.add(key)
+        anomaly, made = insights.create_anomaly(
+            db, household.id, dedup_key=key, transaction_id=row.id, category_id=row.category_id,
+            period_start=limit, period_end=row.operation_date, rule_code=rule,
+            actual_minor=row.amount_minor, baseline_minor=round(center), explanation=explanation,
+        )
+        if anomaly.status == "resolved":
+            anomaly.status = "active"
+        if made:
+            add_outbox(db, event_type="AnomalyDetected", household_id=household.id, aggregate_id=anomaly.id,
+                       payload={"data_version": int(household.data_version)})
+            alert(db, household.id, "anomaly", key, "Обнаружен необычный расход")
+    analyzable = {f"iforest:{row.id}:{row.version}" for row, *_ in observations if (row.id, row.version) not in result}
     active = db.scalars(select(Anomaly).where(
-        Anomaly.household_id == household.id, Anomaly.status == "active", Anomaly.rule_code == "expense_mad_v1",
+        Anomaly.household_id == household.id, Anomaly.status == "active",
+        Anomaly.rule_code.in_(["expense_mad_v1", "expense_isolation_v2"]),
     )).all()
     for anomaly in active:
-        if anomaly.dedup_key not in active_keys:
+        if anomaly.dedup_key not in active_keys | analyzable:
             anomaly.status = "resolved"
 
 

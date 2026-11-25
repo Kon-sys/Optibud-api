@@ -1,5 +1,5 @@
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 import json
 import os
 from statistics import median
@@ -9,7 +9,7 @@ from hmac import compare_digest
 
 from fastapi import APIRouter, Depends, Header
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.api.deps import Auth, get_auth, get_db, get_household_ctx
@@ -95,7 +95,9 @@ def accept_snapshots(body: Snapshots, db=Depends(get_db)):
         db.execute(stmt.on_conflict_do_update(
             constraint="uq_analytics_snapshot_period",
             set_={"data_version": row.data_version, "metrics": metrics, "created_at": utcnow()},
-            where=AnalyticsSnapshot.data_version <= row.data_version,
+            where=or_(AnalyticsSnapshot.data_version < row.data_version, and_(
+                AnalyticsSnapshot.data_version == row.data_version, AnalyticsSnapshot.metrics.is_distinct_from(metrics),
+            )),
         ))
         updated += 1
         if row.data_version == household.data_version:
@@ -106,6 +108,26 @@ def accept_snapshots(body: Snapshots, db=Depends(get_db)):
             statistics={"household": str(household_id), "data_version": version}).on_conflict_do_nothing())
     db.commit()
     return {"updated": updated}
+
+
+SPARK_HEARTBEAT = uuid.uuid5(uuid.NAMESPACE_URL, "optibud:stream-heartbeat")
+
+
+class Heartbeat(BaseModel):
+    query_id: uuid.UUID
+    active: bool
+
+
+@router.post("/internal/pipeline/heartbeat", dependencies=[Depends(internal)], tags=["pipeline"])
+def heartbeat(body: Heartbeat, db=Depends(get_db)):
+    now = utcnow()
+    stats = body.model_dump(mode="json")
+    stmt = insert(PipelineRun).values(id=SPARK_HEARTBEAT, kind="spark_heartbeat", status="running",
+                                      statistics=stats, created_at=now, finished_at=now)
+    db.execute(stmt.on_conflict_do_update(index_elements=[PipelineRun.id],
+                                        set_={"statistics": stats, "finished_at": now}))
+    db.commit()
+    return {"received": True}
 
 
 @router.post("/internal/pipeline/runs", dependencies=[Depends(internal)], tags=["pipeline"])
@@ -132,7 +154,7 @@ def admin_access(auth: Auth = Depends(get_auth)):
 
 @router.get("/admin/system", tags=["admin"])
 def system(_auth=Depends(admin), db=Depends(get_db)):
-    runs = db.scalars(select(PipelineRun).where(PipelineRun.kind != "insight").order_by(PipelineRun.created_at.desc()).limit(25)).all()
+    runs = db.scalars(select(PipelineRun).where(PipelineRun.kind.not_in(["insight", "spark_heartbeat"])).order_by(PipelineRun.created_at.desc()).limit(25)).all()
     services = {"PostgreSQL": "доступен"}
     try:
         from confluent_kafka.admin import AdminClient
@@ -142,7 +164,7 @@ def system(_auth=Depends(admin), db=Depends(get_db)):
         services["Kafka"] = "недоступен"
     try:
         models = get_json(os.environ["ML_URL"], "/models", timeout=2, internal=True)
-        services["ML"] = "доступен"
+        services["ML"] = "модели доступны" if models else "доступен, модели ещё не обучены"
     except (OSError, KeyError, ValueError):
         models = []
         services["ML"] = "недоступен"
@@ -152,14 +174,18 @@ def system(_auth=Depends(admin), db=Depends(get_db)):
     except (OSError, KeyError, ValueError):
         services["Ollama"] = "недоступен"
     last = next((row for row in runs if row.kind == "stream"), None)
-    services["Spark Streaming"] = "есть обработанные события" if last else "ожидает подтверждения обработки"
+    beat = db.get(PipelineRun, SPARK_HEARTBEAT)
+    active = bool(beat and beat.finished_at and beat.statistics.get("active") and utcnow() - beat.finished_at < timedelta(seconds=75))
+    services["Spark Streaming"] = "активен" if active else "нет свежего сигнала"
     services["Outbox"] = f"{db.scalar(select(func.count()).select_from(OutboxEvent).where(OutboxEvent.status == 'pending'))} ожидают"
     return {"services": services, "runs": [{"id": row.id, "kind": row.kind, "status": row.status,
-            "statistics": row.statistics, "created_at": row.created_at} for row in runs], "models": models}
+            "statistics": row.statistics, "created_at": row.created_at} for row in runs], "models": models, "last_stream_at": last.finished_at if last else None,
+            "spark_heartbeat_at": beat.finished_at if beat else None}
 
 
 @router.post("/admin/jobs", status_code=202, tags=["admin"])
 def enqueue(body: AdminJob, auth=Depends(admin), db=Depends(get_db)):
+    db.execute(select(func.pg_advisory_xact_lock(20517, 1 if body.kind == "synthetic" else 2)))
     if db.scalar(select(PipelineRun.id).where(PipelineRun.kind == body.kind, PipelineRun.status.in_(["queued", "running"])).limit(1)):
         raise ValidationFailed("Задание этого типа уже выполняется")
     run = PipelineRun(id=uuid.uuid4(), kind=body.kind, status="queued", statistics={"requested_rows": body.count})

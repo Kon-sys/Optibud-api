@@ -5,7 +5,7 @@ import { useState } from "react";
 import { IconArrowDownLeft, IconArrowUpRight, IconPlus, IconTargetArrow } from "@tabler/icons-react";
 import { api, json, money, monthPeriod, today } from "./api";
 import { Panel, ReadState, useRead } from "./common";
-import type { Anomaly, Forecast, Goal, Metric, Page, Recommendation, Summary, Transaction } from "./types";
+import type { Anomaly, Category, Forecast, Goal, Metric, Page, Recommendation, Summary, Transaction } from "./types";
 import type { ScreenProps } from "./workspace";
 
 const periodName = new Intl.DateTimeFormat("ru-BY", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -109,11 +109,56 @@ function nextMonth() {
   return new Date(Date.UTC(year, month, 1)).toISOString().slice(0, 7);
 }
 
+const percent = (value: number | null) => value == null ? "—" :
+  value.toLocaleString("ru-BY", { style: "percent", maximumFractionDigits: 1 });
+
+function ForecastValue({ label, point, lower, upper, level }: {
+  label: string; point: number; lower: number | null; upper: number | null; level: number | null;
+}) {
+  return <article><h3>{label}</h3><strong>{money(point)}</strong>
+    <p className="muted">{lower != null && upper != null
+      ? `Интервал ${percent(level)} · ${money(lower)} – ${money(upper)}`
+      : "Для оценки интервала пока мало истории."}</p>
+  </article>;
+}
+
+function ForecastResult({ data, categories }: { data: Forecast; categories: Category[] }) {
+  if (data.predicted_minor == null)
+    return <p className="empty">{data.availability === "insufficient_history"
+      ? "Нужно не менее трёх подтверждённых месяцев подряд." : "Прогноз пока не рассчитан."}</p>;
+  const names = new Map(categories.map(category => [category.id, category.name]));
+  return <>
+    {data.availability === "stale" && <p role="status" className="muted">Операции изменились. Обновите прогноз.</p>}
+    <div className="rows forecast-values">
+      <ForecastValue label="Расходы" point={data.predicted_minor} lower={data.lower_minor} upper={data.upper_minor} level={data.interval_level}/>
+      {data.predicted_income_minor != null && <ForecastValue label="Доходы" point={data.predicted_income_minor}
+        lower={data.income_lower_minor} upper={data.income_upper_minor} level={data.interval_level}/>}
+    </div>
+    {data.history_start && data.history_end && <p className="muted">История · {data.history_start.slice(0, 7)} — {data.history_end.slice(0, 7)}</p>}
+    {data.evaluation && <details>
+      <summary>Качество прогноза на прошлых месяцах</summary>
+      <div className="table-wrap"><table>
+        <thead><tr><th>Ряд</th><th>Месяцы проверки</th><th>MAE</th><th>RMSE</th><th>WAPE</th><th>Покрытие интервалом</th></tr></thead>
+        <tbody>{Object.entries(data.evaluation).map(([key, { metrics }]) => {
+          const result = metrics.rolling_selected;
+          return result && <tr key={key}>
+            <th scope="row">{key === "expenses" ? "Расходы" : key === "income" ? "Доходы" : names.get(key) ?? "Категория"}</th>
+            <td>{result.origins}</td><td>{result.mae_minor == null ? "—" : money(Math.round(result.mae_minor))}</td>
+            <td>{result.rmse_minor == null ? "—" : money(Math.round(result.rmse_minor))}</td><td>{percent(result.wape)}</td>
+            <td>{percent(result.interval_coverage)}{result.interval_origins > 0 ? " · " + result.interval_origins : ""}</td>
+          </tr>;
+        })}</tbody>
+      </table></div>
+    </details>}
+  </>;
+}
+
 export function Analytics({ base, section, notify }: ScreenProps) {
   const [month, setMonth] = useState(today().slice(0, 7));
   const [revision, setRevision] = useState(0);
   const sub = section[1] ?? "expenses";
   const categories = useRead<Metric[]>(sub === "expenses" ? base + "/analytics/categories?" + new URLSearchParams(monthPeriod(month)) : null);
+  const categoryNames = useRead<Category[]>(sub === "forecast" ? base + "/categories" : null);
   const forecast = useRead<Forecast>(sub === "forecast" ? base + "/forecasts?month=" + nextMonth() : null, revision);
   const anomalies = useRead<Page<Anomaly>>(sub === "anomalies" ? base + "/anomalies" : null, revision);
   const recs = useRead<Recommendation[]>(sub === "recommendations" ? base + "/recommendations" : null, revision);
@@ -130,14 +175,9 @@ export function Analytics({ base, section, notify }: ScreenProps) {
       try { await api(base + "/forecasts/recalculate", json("POST", {})); notify("Запрошен пересчёт прогноза."); setRevision(n => n + 1); }
       catch (error) { notify((error as Error).message); }
     }}>Пересчитать</button>}><ReadState {...forecast}>
-      {forecast.data?.predicted_minor != null ? <div className="signal-list">
-        <div>Расходы <strong>{money(forecast.data.predicted_minor)}</strong></div>
-        {forecast.data.predicted_income_minor != null && <div>Доходы <strong>{money(forecast.data.predicted_income_minor)}</strong></div>}
-        <div>{forecast.data.target_month.slice(0, 7)} · {forecast.data.model_version}</div>
-        <div>Интервал {forecast.data.lower_minor == null || forecast.data.upper_minor == null ? "пока не оценён" : money(forecast.data.lower_minor) + " – " + money(forecast.data.upper_minor)}</div>
-      </div> : <p className="empty">{forecast.data?.availability === "insufficient_history" ? "Нужно не менее трёх подтверждённых месяцев истории." : "Прогноз пока не рассчитан."}</p>}
+      {forecast.data && <ForecastResult data={forecast.data} categories={categoryNames.data ?? []}/>}
     </ReadState></Panel>}
-    {sub === "anomalies" && <Panel title="Необычные операции"><ReadState {...anomalies}>{anomalies.data?.items.length ? <div className="rows">{anomalies.data.items.map(row => <article key={row.id}><h3>{row.explanation}</h3><p>{money(row.actual_minor)} · ориентир {money(row.baseline_minor)}</p><div className="button-row">{row.transaction_id && <Link href={"/app/transactions/" + row.transaction_id}>Операция</Link>}<button className="quiet" onClick={() => action("/anomalies/" + row.id + "/feedback", { label: "expected" })}>Это ожидаемо</button><button className="quiet" onClick={() => action("/anomalies/" + row.id + "/feedback", { label: "useful" })}>Полезно</button></div></article>)}</div> : <p className="empty">Активных аномалий нет.</p>}</ReadState></Panel>}
+    {sub === "anomalies" && <Panel title="Необычные операции"><ReadState {...anomalies}>{anomalies.data?.items.length ? <div className="rows">{anomalies.data.items.map(row => <article key={row.id}><h3>{row.explanation}</h3><p className="muted">{row.rule_code === "expense_isolation_v2" ? "Обнаружено ML-моделью" : "Статистическое отклонение"}</p><p>{money(row.actual_minor)} · ориентир {money(row.baseline_minor)}</p><div className="button-row">{row.transaction_id && <Link href={"/app/transactions/" + row.transaction_id}>Операция</Link>}<button className="quiet" onClick={() => action("/anomalies/" + row.id + "/feedback", { label: "expected" })}>Это ожидаемо</button><button className="quiet" onClick={() => action("/anomalies/" + row.id + "/feedback", { label: "useful" })}>Полезно</button></div></article>)}</div> : <p className="empty">Активных аномалий нет.</p>}</ReadState></Panel>}
     {sub === "recommendations" && <Panel title="Рекомендации"><ReadState {...recs}>{recs.data?.length ? <div className="rows">{recs.data.map(row => <article key={row.id}><p>{row.text}</p><div className="button-row"><button className="quiet" onClick={() => action("/recommendations/" + row.id + "/feedback", { action: "useful" })}>Полезно</button><button className="quiet" onClick={() => action("/recommendations/" + row.id + "/feedback", { action: "hidden" })}>Скрыть</button></div></article>)}</div> : <p className="empty">Новые рекомендации пока не сформированы.</p>}</ReadState></Panel>}
     {sub === "comparison" && <Panel title="Сравнение с похожими семьями"><ReadState {...comparison}>{comparison.data?.available ? <p>Группа: {comparison.data.cohort_size} семей. Медиана расходов {money(comparison.data.expense_median_minor ?? 0)}.</p> : <p className="empty">{comparison.data?.message ?? "Для сравнения требуется согласие и достаточный размер группы."}</p>}</ReadState></Panel>}
   </>;

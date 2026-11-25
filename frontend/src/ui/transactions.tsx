@@ -10,6 +10,19 @@ import type { ScreenProps } from "./workspace";
 
 const types: Record<string, string> = { income: "Доход", expense: "Расход", refund: "Возврат", transfer: "Перевод" };
 
+const categorySources: Record<string, string> = {
+  manual: "Ручной выбор", family_rule: "Правило семьи", system_rule: "Системное правило", model: "ML-модель",
+};
+
+function CategorySource({ transaction }: { transaction: Transaction }) {
+  const source = categorySources[transaction.categorization_method];
+  if (!source) return null;
+  const confidence = transaction.category_confidence;
+  return <small className="muted" title={transaction.category_model_version ?? undefined}>{source}
+    {transaction.categorization_method === "model" && confidence != null && " · " + Math.round(Number(confidence) * 100) + "%"}
+  </small>;
+}
+
 export function Transactions({ base, notify, id }: ScreenProps & { id?: string }) {
   const router = useRouter();
   const [initial] = useState(() => typeof window === "undefined" ? new URLSearchParams() : new URLSearchParams(location.search));
@@ -27,7 +40,7 @@ export function Transactions({ base, notify, id }: ScreenProps & { id?: string }
     <div className="detail-number">{money(detail.data.amount_minor)}</div>
     <p>{types[detail.data.type]} · {detail.data.operation_date}</p>
     <p>{detail.data.merchant ?? detail.data.description ?? "Без описания"}</p>
-    <p>{categories.data?.find(c => c.id === detail.data?.category_id)?.name}</p>
+    <p>{categories.data?.find(c => c.id === detail.data?.category_id)?.name ?? "Без категории"}<br/><CategorySource transaction={detail.data}/></p>
     <div className="button-row"><Link className="button" href={"/app/transactions/" + id + "/edit"}>Изменить</Link><button className="danger" onClick={async () => {
       if (!confirm("Удалить эту операцию?")) return;
       try { await api(base + "/transactions/" + id, { method: "DELETE", headers: { "If-Match": String(detail.data?.version) } }); router.push("/app/transactions"); }
@@ -48,7 +61,7 @@ export function Transactions({ base, notify, id }: ScreenProps & { id?: string }
     </ActionForm>
     <ReadState {...list}>
       {list.data?.items.length ? <>
-        <div className="table-wrap"><table><thead><tr><th>Операция</th><th>Категория</th><th>Дата</th><th className="right">Сумма</th></tr></thead><tbody>{list.data.items.map(row => <tr key={row.id}><th scope="row"><Link href={"/app/transactions/" + row.id}>{row.merchant || row.description || types[row.type]}<small>{types[row.type]}</small></Link></th><td>{categories.data?.find(c => c.id === row.category_id)?.name ?? "—"}</td><td>{row.operation_date}</td><td className={row.type === "income" ? "right positive" : "right"}>{money(row.amount_minor)}</td></tr>)}</tbody></table></div>
+        <div className="table-wrap"><table><thead><tr><th>Операция</th><th>Категория</th><th>Дата</th><th className="right">Сумма</th></tr></thead><tbody>{list.data.items.map(row => <tr key={row.id}><th scope="row"><Link href={"/app/transactions/" + row.id}>{row.merchant || row.description || types[row.type]}<small>{types[row.type]}</small></Link></th><td>{categories.data?.find(c => c.id === row.category_id)?.name ?? "—"}<CategorySource transaction={row}/></td><td>{row.operation_date}</td><td className={row.type === "income" ? "right positive" : "right"}>{money(row.amount_minor)}</td></tr>)}</tbody></table></div>
         <div className="toolbar"><span>Найдено {list.data.summary.count} · итог {money(list.data.summary.cashflow_minor)}</span><div className="button-row">{cursor && <button className="quiet" onClick={() => setCursor("")}>Первая страница</button>}{list.data.next_cursor && <button className="quiet" onClick={() => setCursor(list.data?.next_cursor ?? "")}>Следующая</button>}</div></div>
       </> : <p className="empty">Операции не найдены.</p>}
     </ReadState></Panel>

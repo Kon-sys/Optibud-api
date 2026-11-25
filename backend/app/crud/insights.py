@@ -14,9 +14,9 @@ from sqlalchemy.orm import Session
 from app.core.context import RequestContext
 from app.core.cursor import decode_cursor, encode_cursor, filters_hash
 from app.core.errors import NotFound, ValidationFailed
-from app.core.utils import parse_month, utcnow
+from app.core.utils import add_months, first_day_of_month, parse_month, today_in, utcnow
 from app.crud._common import authorize, unique_guard
-from app.crud.history import count_complete_months
+from app.crud.history import recent_complete_months
 from app.models import (
     Anomaly, AnomalyFeedback, Forecast, ForecastCategory, Recommendation, RecommendationFeedback,
 )
@@ -185,17 +185,24 @@ def get_forecast(db: Session, ctx: RequestContext, month: str | date) -> Forecas
         .order_by(Forecast.generated_at.desc())
     ).scalars().first()
 
-    if fc is None:
-        availability = "insufficient_history" if count_complete_months(db, household.id) < MIN_HISTORY_MONTHS else "pending"
-        return ForecastView(availability=availability, target_month=month_d)
+    stale = fc is not None and (fc.status == ForecastStatus.STALE.value or int(fc.data_version) < int(household.data_version))
+    if fc is None or stale:
+        today_month = first_day_of_month(today_in(household.timezone))
+        before = min(today_month, add_months(month_d, -1))
+        if len(recent_complete_months(db, household.id, before, MIN_HISTORY_MONTHS)) < MIN_HISTORY_MONTHS:
+            return ForecastView(availability="insufficient_history", target_month=month_d)
+        if fc is None:
+            return ForecastView(availability="pending", target_month=month_d)
 
-    stale = fc.status == ForecastStatus.STALE.value or int(fc.data_version) < int(household.data_version)
     cats = db.execute(select(ForecastCategory).where(ForecastCategory.forecast_id == fc.id)).scalars().all()
     return ForecastView(
         availability="stale" if stale else "ready",
         target_month=month_d,
         predicted_minor=int(fc.predicted_minor),
         predicted_income_minor=fc.predicted_income_minor,
+        income_lower_minor=fc.income_lower_minor,
+        income_upper_minor=fc.income_upper_minor,
+        evaluation=fc.evaluation,
         lower_minor=int(fc.lower_minor) if fc.lower_minor is not None else None,
         upper_minor=int(fc.upper_minor) if fc.upper_minor is not None else None,
         interval_level=float(fc.interval_level) if fc.interval_level is not None else None,

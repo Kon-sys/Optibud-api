@@ -51,3 +51,57 @@ def test_household_roles_and_idempotent_writes():
     with SessionLocal.begin() as db:
         found = db.scalars(select(Transaction).where(Transaction.id == entity)).all()
         assert len(found) == 1 and found[0].amount_minor == 1023
+
+
+def test_comparison_requires_thirty_households_with_unanimous_consent():
+    from app.api.routers.product import compare
+    from app.core.context import RequestContext
+    from app.core.database import SessionLocal
+    from app.core.utils import add_months, first_day_of_month, today_in, utcnow
+    from app.crud.consent import set_consent
+    from app.crud.household import create_household
+    from app.models import AnalyticsSnapshot, HouseholdMember, User
+    from app.schemas.household import HouseholdCreate
+
+    purpose = "cross_household_analytics"
+
+    def create_user(db):
+        user_id = uuid.uuid4()
+        db.add(User(id=user_id, email_normalized=f"{user_id}@optibud.test", display_name="Test",
+                    password_hash="!", verified_at=utcnow(), status="active"))
+        db.flush()
+        return user_id
+
+    with SessionLocal() as db:
+        families = []
+        for index in range(30):
+            owner = create_user(db)
+            household, _ = create_household(db, owner, HouseholdCreate(
+                name="Test", adults_count=7, children_count=17,
+            ))
+            month = add_months(first_day_of_month(today_in(household.timezone)), -1)
+            db.add(AnalyticsSnapshot(household_id=household.id, month=month.strftime("%Y-%m"),
+                                     data_version=household.data_version,
+                                     metrics={"categories": [{"net_expense_minor": 1000 + index * 100}]}))
+            if index < 29:
+                set_consent(db, owner, purpose, True, "test-v1")
+            families.append((owner, household.id))
+        db.flush()
+
+        ctx = RequestContext(*families[0])
+        assert compare(ctx, db)["available"] is False
+        set_consent(db, families[-1][0], purpose, True, "test-v1")
+        result = compare(ctx, db)
+        assert result["available"] is True
+        assert result["cohort_size"] == 30 and result["expense_median_minor"] == 2450
+        assert set(result) == {"available", "cohort_size", "expense_median_minor", "expense_p25_minor",
+                               "expense_p75_minor", "month"}
+
+        member = create_user(db)
+        db.add(HouseholdMember(household_id=families[-1][1], user_id=member, role="member", status="active"))
+        db.flush()
+        assert compare(ctx, db)["available"] is False
+        set_consent(db, member, purpose, True, "test-v1")
+        assert compare(ctx, db)["available"] is True
+        set_consent(db, families[0][0], purpose, False, "test-v1")
+        assert compare(ctx, db)["available"] is False
