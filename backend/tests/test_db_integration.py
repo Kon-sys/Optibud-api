@@ -105,3 +105,41 @@ def test_comparison_requires_thirty_households_with_unanimous_consent():
         assert compare(ctx, db)["available"] is True
         set_consent(db, families[0][0], purpose, False, "test-v1")
         assert compare(ctx, db)["available"] is False
+
+
+@pytest.mark.parametrize("provider_error", [TimeoutError, ConnectionRefusedError, ValueError])
+def test_assistant_keeps_financial_facts_if_provider_fails(monkeypatch, provider_error):
+    from app.api.routers import product
+    from app.core.context import RequestContext
+    from app.core.database import SessionLocal
+    from app.core.utils import today_in, utcnow
+    from app.crud.category import seed_system_categories
+    from app.crud.consent import set_consent
+    from app.crud.household import create_household
+    from app.crud.transaction import create_transaction
+    from app.models import User
+    from app.schemas.household import HouseholdCreate
+    from app.schemas.transaction import TransactionCreate
+
+    def fail(*args, **kwargs):
+        assert kwargs["timeout"] == 28
+        raise provider_error()
+
+    monkeypatch.setattr(product, "get_json", fail)
+    monkeypatch.setenv("OLLAMA_URL", "http://provider.test")
+    with SessionLocal() as db:
+        seed_system_categories(db)
+        owner = uuid.uuid4()
+        db.add(User(id=owner, email_normalized=f"{owner}@optibud.test", display_name="Test",
+                    password_hash="!", verified_at=utcnow(), status="active"))
+        db.flush()
+        family, _ = create_household(db, owner, HouseholdCreate(name="Test", adults_count=1, children_count=0))
+        ctx = RequestContext(owner, family.id)
+        set_consent(db, owner, "assistant", True, "test-v1")
+        create_transaction(db, ctx, TransactionCreate(id=uuid.uuid4(), type="income",
+                                                     amount_minor=123456, operation_date=today_in()))
+        result = product.question(product.Question(question="Каков доход?"), ctx, db)
+        assert result["available"] is False
+        facts = {fact["label"]: fact["amount_minor"] for fact in result["facts"]}
+        assert facts["Доходы за месяц"] == facts["Баланс за месяц"] == 123456
+        assert facts["Чистые расходы за месяц"] == 0

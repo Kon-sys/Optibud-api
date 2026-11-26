@@ -53,12 +53,23 @@ export function InterfaceEffects() {
   useEffect(() => {
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     const fine = matchMedia("(hover: hover) and (pointer: fine)");
-    const effects = new Set<Animation>();
+    const effects = new Map<Animation, () => void>();
     const interactives = "button:not(:disabled), a[href].button, .sidebar a, .mobile-navigation a, .tabs a, .signal-list a, .category-chart a, .balance-facts a, .activity-list a, summary";
     function animate(node: HTMLElement, frames: Keyframe[], duration: number, remove: () => void) {
       const effect = node.animate(frames, { duration, easing: "cubic-bezier(.16,.8,.28,1)" });
-      effects.add(effect);
-      effect.onfinish = effect.oncancel = () => { effects.delete(effect); remove(); };
+      function clear() {
+        effects.delete(effect);
+        remove();
+      }
+      effects.set(effect, clear);
+      effect.onfinish = effect.oncancel = clear;
+      if (effects.size > 16) {
+        const oldest = effects.keys().next().value;
+        if (oldest) {
+          effects.get(oldest)?.();
+          oldest.cancel();
+        }
+      }
     }
     function click(event: MouseEvent) {
       if (motion.matches || !(event.target instanceof Element)) return;
@@ -123,7 +134,7 @@ export function InterfaceEffects() {
       document.removeEventListener("pointermove", pointer);
       document.removeEventListener("pointerleave", dim);
       if (frame) cancelAnimationFrame(frame);
-      effects.forEach(effect => effect.cancel());
+      for (const [effect, clear] of effects) { clear(); effect.cancel(); }
       dim();
     };
   }, [demo]);

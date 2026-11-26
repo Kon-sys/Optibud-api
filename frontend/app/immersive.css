@@ -34,7 +34,7 @@
 @keyframes section-arrival { from { opacity: .25; transform: translateY(7px) scale(.996); } to { opacity: 1; transform: none; } }
 :where(button, a.button, .sidebar a, .mobile-navigation a, .tabs a, .signal-list a, .balance-facts a, .activity-list a, .category-chart a, summary) {
   position: relative;
-  transition: transform 170ms var(--ease-press), box-shadow 170ms var(--ease-press), background-color 170ms var(--ease-press);
+  transition: transform 210ms cubic-bezier(.22,.92,.34,1.2), box-shadow 170ms var(--ease-press), background-color 170ms var(--ease-press);
 }
 :where(button:not(:disabled), a.button, .sidebar a, .mobile-navigation a, .tabs a, .signal-list a, .balance-facts a, .activity-list a, .category-chart a, summary):active {
   transform: scale(.978); box-shadow: var(--depth-press);
@@ -117,7 +117,7 @@
 .horizon-future { fill: #40bb9d12; }
 .horizon-history,.horizon-projection { fill: none; stroke: var(--accent); stroke-width: 2.8; }
 .horizon-projection { stroke-dasharray: 6 5; animation: horizon-in 650ms var(--ease-press); }
-.horizon-band { fill: #37ad8b60; animation: horizon-in 650ms var(--ease-press); }
+.horizon-interval { stroke: var(--accent); stroke-width: 2; opacity: .72; animation: horizon-in 650ms var(--ease-press); }
 .horizon-point { fill: var(--accent); stroke: var(--surface); stroke-width: 1; cursor: crosshair; }
 @keyframes horizon-in { from { opacity: 0; } to { opacity: 1; } }
 .horizon-labels { display: flex; justify-content: space-between; color: var(--muted); font-size: .78rem; padding: 0 .35rem; }

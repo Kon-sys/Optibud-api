@@ -152,3 +152,46 @@ test("На телефоне 3D сохраняет прокрутку до явн
     await context.close();
   }
 });
+
+test("Интервал на графике совпадает с прогнозом и привязан к будущему месяцу", async ({ page }) => {
+  await demo(page);
+  await page.goto("/app/analytics/forecast");
+  const family = await (await page.request.get("/api/households/current")).json();
+  const now = new Date();
+  const target = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString().slice(0, 7);
+  const response = await page.request.get("/api/households/" + family.id + "/forecasts?month=" + target);
+  expect(response.ok()).toBe(true);
+  const prediction = await response.json();
+  const interval = page.locator(".horizon-interval");
+  await expect(interval).toHaveAttribute("data-lower", String(prediction.lower_minor));
+  await expect(interval).toHaveAttribute("data-upper", String(prediction.upper_minor));
+  const first = interval.locator("line").first();
+  expect(await first.getAttribute("x1")).toBe(await first.getAttribute("x2"));
+  await page.getByRole("group", { name: "Ряд прогноза" }).getByRole("button", { name: "Доходы" }).click();
+  await expect(interval).toHaveAttribute("data-lower", String(prediction.income_lower_minor));
+  await expect(interval).toHaveAttribute("data-upper", String(prediction.income_upper_minor));
+});
+
+test("Серия быстрых кликов ограничивает число импульсов и очищает их", async ({ page }) => {
+  await demo(page);
+  await page.goto("/app/settings");
+  await page.getByRole("switch", { name: "Демонстрационный режим" }).click();
+  const result = await page.evaluate(() => {
+    const target = document.createElement("button");
+    target.style.cssText = "position:fixed;top:150px;left:150px;width:110px;height:44px";
+    document.body.append(target);
+    try {
+      for (let i = 0; i < 80; i += 1) {
+        target.dispatchEvent(new MouseEvent("click", {
+          bubbles: true, detail: 1, clientX: 190, clientY: 170,
+        }));
+      }
+      const pulses = [...document.querySelectorAll<HTMLElement>(".presentation-pulse")];
+      const latest = pulses.at(-1);
+      return { coordinate: [latest?.style.left, latest?.style.top] };
+    } finally { target.remove(); }
+  });
+  expect(result.coordinate).toEqual(["190px", "170px"]);
+  await expect.poll(() => page.locator(".presentation-pulse").count()).toBeLessThanOrEqual(16);
+  await expect(page.locator(".ripple-clip,.presentation-pulse")).toHaveCount(0, { timeout: 2000 });
+});

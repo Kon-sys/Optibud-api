@@ -60,3 +60,29 @@ def test_limiter_blocks_additional_requests_in_window():
         limiter.check("a", 5)
     assert limited.value.status_code == 429
     limiter.check("b", 5)
+
+
+def test_database_recovery_response_is_temporary_and_keeps_request_id():
+    import asyncio
+    import json
+
+    from fastapi import FastAPI, Request
+    from sqlalchemy.exc import OperationalError
+
+    from app.api.errors import install
+
+    class RecoveryError(Exception):
+        sqlstate = "57P03"
+
+    app = FastAPI()
+    install(app)
+
+    request = Request({"type": "http"})
+    request.state.request_id = "test-db-recovery"
+    error = OperationalError(None, None, RecoveryError("database is in recovery mode"))
+    response = asyncio.run(app.exception_handlers[OperationalError](request, error))
+    assert response.status_code == 503
+    assert response.headers["Retry-After"] == "5"
+    body = json.loads(response.body)
+    assert body["code"] == "DATABASE_UNAVAILABLE"
+    assert body["request_id"] == "test-db-recovery"

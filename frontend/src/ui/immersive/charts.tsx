@@ -260,7 +260,10 @@ export function Horizon({ base, forecast, end }: { base: string; forecast: Forec
       <rect x={xNow} y={16} width={650 - xNow} height={182} className="horizon-future"/>
       <polyline points={line} className="horizon-history"/>
       <line x1={xNow} y1="16" x2={xNow} y2="199" className="horizon-now"/>
-      {lower != null && upper != null && <path d={`M ${xNow} ${y(history.at(-1)!)} L ${xNext} ${y(upper)} L ${xNext} ${y(lower)} Z`} className="horizon-band"/>}
+      {lower != null && upper != null && <g className="horizon-interval" data-lower={lower} data-upper={upper}>
+        <line x1={xNext} x2={xNext} y1={y(upper)} y2={y(lower)}/>
+        {[lower, upper].map((boundary, n) => <line key={n} x1={xNext - 8} x2={xNext + 8} y1={y(boundary)} y2={y(boundary)}/>)}
+      </g>}
       <line x1={xNow} y1={y(history.at(-1)!)} x2={xNext} y2={y(prediction)} className="horizon-projection"/>
       {[...history, prediction].map((value, pos) => <circle key={pos} cx={x(pos)} cy={y(value)} r={pos === index ? 6 : 3} className="horizon-point"
         onPointerEnter={() => setActive(pos)}/>)}

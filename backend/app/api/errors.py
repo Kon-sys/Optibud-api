@@ -9,6 +9,7 @@ from app.core.errors import DomainError
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 
 logger = logging.getLogger("optibud.app.api")
 
@@ -53,8 +54,7 @@ def install(app: FastAPI) -> None:
                      "request_id": _rid(request), "field_errors": field_errors},
         )
 
-    @app.exception_handler(Exception)
-    async def unhandled_handler(request: Request, exc: Exception):
+    def unhandled_response(request: Request, exc: Exception) -> JSONResponse:
 
         logger.error("Необработанная ошибка request_id=%s kind=%s", _rid(request), type(exc).__name__)
         return JSONResponse(
@@ -62,3 +62,20 @@ def install(app: FastAPI) -> None:
             content={"code": "INTERNAL_ERROR", "message": "Внутренняя ошибка сервера",
                      "request_id": _rid(request), "field_errors": []},
         )
+
+    @app.exception_handler(OperationalError)
+    async def database_error_handler(request: Request, exc: OperationalError):
+        state = getattr(exc.orig, "sqlstate", None)
+        if not (exc.connection_invalidated or state is None or state.startswith("08") or state in {"57P01", "57P02", "57P03"}):
+            return unhandled_response(request, exc)
+        logger.warning("База временно недоступна request_id=%s sqlstate=%s", _rid(request), state)
+        return JSONResponse(
+            status_code=503,
+            content={"code": "DATABASE_UNAVAILABLE", "message": "База временно недоступна. Повторите запрос позже.",
+                     "request_id": _rid(request), "field_errors": []},
+            headers={"Cache-Control": "no-store", "Retry-After": "5"},
+        )
+
+    @app.exception_handler(Exception)
+    async def unhandled_handler(request: Request, exc: Exception):
+        return unhandled_response(request, exc)

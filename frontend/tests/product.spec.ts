@@ -150,9 +150,11 @@ test("ML-категория и потоковая аналитика после 
     }, { timeout: 145_000, intervals: [1000, 2500] }).toMatchObject({
       status: 200, available: true, operations, net_expense_minor: total,
     });
-    const summary = await page.request.get(base + "/analytics/summary?from=2023-02-01&to=2023-02-28");
-    expect(summary.ok()).toBe(true);
-    expect(await summary.json()).toMatchObject({ net_expense_minor: total });
+    await expect(async () => {
+      const summary = await page.request.get(base + "/analytics/summary?from=2023-02-01&to=2023-02-28");
+      expect(summary.status(), await summary.text()).toBe(200);
+      expect(await summary.json()).toMatchObject({ net_expense_minor: total });
+    }).toPass({ timeout: 15_000, intervals: [1000, 2500] });
   }
   await page.goto("/app/transactions/new");
   await page.getByLabel("Сумма, BYN").fill("17,36");
