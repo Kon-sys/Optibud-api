@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
 import "./immersive.css";
+import "./premium.css";
 import { InterfaceEffects } from "@/src/ui/immersive/motion";
 
 export const metadata: Metadata = {

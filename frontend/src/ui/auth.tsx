@@ -55,7 +55,8 @@ export function AuthScreen({ mode, token }: { mode: AuthMode, token: string }) {
     } finally { setPending(false); }
   }
 
-  return <main className="auth-frame">
+  return <main className="auth-frame access-layout" data-mode={mode}>
+    <aside className="access-art" aria-hidden="true"><span/><span/><span/><i/></aside>
     <div className="auth-card">
       <Brand />
       <h1>{info.title}</h1>

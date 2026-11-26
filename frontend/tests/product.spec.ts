@@ -142,7 +142,7 @@ test("ML-категория и потоковая аналитика после 
   const family = await (await page.request.get("/api/households/current")).json();
   const base = "/api/households/" + family.id;
   const month = "2023-02";
-  const processed = () => page.request.get(base + "/analytics/processed?month=" + month);
+  const processed = () => page.request.get(base + "/analytics/processed?month=" + month, { maxRetries: 2 });
   async function checkTotal(operations: number, total: number) {
     await expect.poll(async () => {
       const response = await processed();
@@ -151,7 +151,7 @@ test("ML-категория и потоковая аналитика после 
       status: 200, available: true, operations, net_expense_minor: total,
     });
     await expect(async () => {
-      const summary = await page.request.get(base + "/analytics/summary?from=2023-02-01&to=2023-02-28");
+      const summary = await page.request.get(base + "/analytics/summary?from=2023-02-01&to=2023-02-28", { maxRetries: 2 });
       expect(summary.status(), await summary.text()).toBe(200);
       expect(await summary.json()).toMatchObject({ net_expense_minor: total });
     }).toPass({ timeout: 15_000, intervals: [1000, 2500] });
@@ -162,12 +162,12 @@ test("ML-категория и потоковая аналитика после 
   await page.getByLabel("Получатель").fill("прокат коньков");
   await page.getByRole("button", { name: "Добавить операцию" }).click();
   await expect(page.getByRole("heading", { name: "Детали операции" })).toBeVisible();
-  await expect(page.getByText(/ML-модель · \d+%/)).toBeVisible();
   const transactionId = new URL(page.url()).pathname.split("/").at(-1);
   await info.attach("transaction-id", { body: transactionId, contentType: "text/plain" });
-  const operation = await (await page.request.get(base + "/transactions/" + transactionId)).json();
   let deleted = false;
   try {
+    await expect(page.getByText(/ML-модель · \d+%/)).toBeVisible();
+    const operation = await (await page.request.get(base + "/transactions/" + transactionId)).json();
     await checkTotal(1, 1736);
     await page.route("**/api/households/*/categories", async route => {
       const response = await route.fetch();

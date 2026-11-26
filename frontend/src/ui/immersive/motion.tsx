@@ -116,8 +116,11 @@ export function InterfaceEffects() {
       const y = Math.min(1, Math.max(0, (pending.clientY - box.top) / box.height));
       panel.style.setProperty("--spot-x", x * 100 + "%");
       panel.style.setProperty("--spot-y", y * 100 + "%");
-      panel.style.setProperty("--tilt-x", (0.5 - y) * 6 + "deg");
-      panel.style.setProperty("--tilt-y", (x - 0.5) * 7 + "deg");
+      if (panel.hasAttribute("data-tilt")) {
+        panel.style.setProperty("--tilt-x", (0.5 - y) * 6 + "deg");
+        panel.style.setProperty("--tilt-y", (x - 0.5) * 7 + "deg");
+        panel.style.setProperty("--shadow-x", (0.5 - x) * 26 + "px");
+      }
       panel.dataset.lit = "";
     }
     function pointer(event: PointerEvent) {

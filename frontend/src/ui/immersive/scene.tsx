@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import type { PlotDatum, PlotKind, SceneProps } from "./scene-types";
 
 type Mark = { mesh: THREE.Mesh<THREE.BufferGeometry, THREE.MeshStandardMaterial>; x: number; z: number; id: string };
@@ -18,7 +19,7 @@ function dispose(group: THREE.Object3D) {
   group.clear();
 }
 
-function arc(start: number, sweep: number) {
+function arc(start: number, sweep: number, detail: number) {
   const outer = 2.62;
   const inner = 1.61;
   const end = start + sweep;
@@ -27,16 +28,16 @@ function arc(start: number, sweep: number) {
   shape.lineTo(inner * Math.cos(end), inner * Math.sin(end));
   shape.absarc(0, 0, inner, end, start, true);
   shape.closePath();
-  const bevel = Math.min(.055, sweep * .1);
+  const bevel = Math.min(.072, sweep * .11);
   return new THREE.ExtrudeGeometry(shape, {
-    depth: .39, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 36,
+    depth: .48, bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: detail,
   }).rotateX(-Math.PI / 2);
 }
 
-function makeMarks(kind: PlotKind, data: PlotDatum[], group: THREE.Group): Mark[] {
+function makeMarks(kind: PlotKind, data: PlotDatum[], group: THREE.Group, economical: boolean): Mark[] {
   const items: Mark[] = [];
   const add = (item: PlotDatum, geometry: THREE.BufferGeometry, x: number, z: number) => {
-    const material = new THREE.MeshStandardMaterial({ color: item.color, metalness: .22, roughness: .34 });
+    const material = new THREE.MeshStandardMaterial({ color: item.color, metalness: .31, roughness: .29 });
     const mesh = new THREE.Mesh(geometry, material);
     mesh.position.set(x, 0, z);
     group.add(mesh);
@@ -45,13 +46,13 @@ function makeMarks(kind: PlotKind, data: PlotDatum[], group: THREE.Group): Mark[
 
   if (kind === "signature") {
     for (const [index, [size, width, color]] of [[2.45, .17, "#86efbd"], [1.9, .12, "#2db69b"], [1.38, .1, "#9cb7ff"]].entries()) {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(Number(size), Number(width), 12, 88),
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(Number(size), Number(width), economical ? 8 : 14, economical ? 56 : 88),
         new THREE.MeshStandardMaterial({ color, roughness: .27, metalness: .52 }));
       ring.rotation.set(.75 + index * .38, -.36 + index * .22, index * .41);
       group.add(ring);
     }
-    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(.72, 1),
-      new THREE.MeshStandardMaterial({ color: "#c7f7bb", flatShading: true, roughness: .32, metalness: .3 }));
+    const core = new THREE.Mesh(new THREE.IcosahedronGeometry(.79, 2),
+      new THREE.MeshStandardMaterial({ color: "#d4f6ce", roughness: .31, metalness: .38 }));
     group.add(core);
     return items;
   }
@@ -64,7 +65,7 @@ function makeMarks(kind: PlotKind, data: PlotDatum[], group: THREE.Group): Mark[
       if (sweep <= 0) continue;
       const middle = position + sweep / 2;
       const gap = data.length > 1 ? sweep * .018 : .001;
-      add(item, arc(position + gap / 2, sweep - gap), 0, 0);
+      add(item, arc(position + gap / 2, sweep - gap, economical ? 20 : 36), 0, 0);
       items.at(-1)!.mesh.userData.direction = new THREE.Vector3(Math.cos(middle), 0, -Math.sin(middle));
       position += sweep;
     }
@@ -78,13 +79,19 @@ function makeMarks(kind: PlotKind, data: PlotDatum[], group: THREE.Group): Mark[
   const grid = new THREE.GridHelper(1, 12, 0x608b88, 0x608b88);
   grid.scale.set(columns * dx + .64, 1, rows * dz + .8);
   grid.material.transparent = true;
-  grid.material.opacity = .26;
+  grid.material.opacity = .42;
   group.add(grid);
 
+  const plinth = new THREE.Mesh(new THREE.BoxGeometry(columns * dx + .72, .12, rows * dz + .88),
+    new THREE.MeshStandardMaterial({ color: "#31535a", transparent: true, opacity: .35, depthWrite: false }));
+  plinth.position.y = -.09;
+  group.add(plinth);
+  const simple = economical || data.length > 90;
   for (const item of data) {
     if (!item.value) continue;
     const height = Math.abs(item.value) / max * 3.35;
-    const geometry = new THREE.BoxGeometry(dx * .58, height, dz * .6);
+    const geometry = simple ? new THREE.BoxGeometry(dx * .58, height, dz * .6)
+      : new RoundedBoxGeometry(dx * .58, height, dz * .6, 1, Math.min(.09, height / 5));
     geometry.translate(0, Math.sign(item.value) * height / 2, 0);
     add(item, geometry, ((item.column ?? 0) - (columns - 1) / 2) * dx,
       ((item.row ?? 0) - (rows - 1) / 2) * dz);
@@ -112,7 +119,11 @@ export default function Scene(props: SceneProps) {
       current.current.onUnavailable();
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, window.innerWidth < 768 ? 1.15 : 1.5));
+    const gl = renderer.getContext();
+    const debug = gl.getExtension("WEBGL_debug_renderer_info");
+    const software = debug && /SwiftShader|llvmpipe|software/i.test(String(gl.getParameter(debug.UNMASKED_RENDERER_WEBGL)));
+    const economical = Boolean(software) || window.innerWidth < 768;
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, software ? .95 : economical ? 1.15 : 1.5));
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.42;
     const canvas = renderer.domElement;
@@ -121,10 +132,10 @@ export default function Scene(props: SceneProps) {
 
     const scene = new THREE.Scene();
     const group = new THREE.Group();
-    scene.add(group, new THREE.HemisphereLight(0xddeeff, 0x224653, 2.1));
+    scene.add(group, new THREE.HemisphereLight(0xf2fff3, 0x18364e, 1.85));
     const key = new THREE.DirectionalLight(0xeaffed, 3.2);
     key.position.set(-4, 8, 7);
-    const fill = new THREE.DirectionalLight(0x8db3ff, 1.9);
+    const fill = new THREE.DirectionalLight(0xa9baff, 2.2);
     fill.position.set(6, 2, -7);
     scene.add(key, fill);
     const camera = new THREE.OrthographicCamera(-5, 5, 5, -5, .1, 70);
@@ -205,7 +216,7 @@ export default function Scene(props: SceneProps) {
         data = input.data;
         hovered = null;
         dispose(group);
-        marks = makeMarks(kind, data, group);
+        marks = makeMarks(kind, data, group, economical);
         started = performance.now();
         resize();
       }

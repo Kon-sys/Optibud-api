@@ -53,11 +53,11 @@ export function Assistant({ base }: ScreenProps) {
   const [messages, setMessages] = useState<{ question: string; result: AssistantAnswer }[]>([]);
   const [phase, setPhase] = useState<"idle" | "thinking" | "answer" | "error">("idle");
   const coreState = { idle: "Готов к вопросу", thinking: "Готовим ответ…", answer: "Ответ готов", error: "Помощник временно недоступен" };
-  return <Panel title="Финансовый помощник" spotlight><div className="assistant-intro">
-    <div className="assistant-core" data-phase={phase} aria-hidden="true"><IconSparkles size={30} stroke={1.45}/></div>
+  return <Panel className="assistant-studio" title="Финансовый помощник" spotlight><div className="assistant-intro">
+    <div className="assistant-core" data-phase={phase} aria-hidden="true"><i/><IconSparkles size={38} stroke={1.35}/></div>
     <div><strong role="status">{coreState[phase]}</strong><p className="muted">Спросите о бюджете, расходах или накоплениях. Проверенные показатели выводятся вместе с ответом.</p></div>
   </div>
-    <div className="conversation" aria-live="polite">{messages.map(({ question, result }, i) => <article key={i}><h3>{question}</h3><p>{result.answer}</p><ul>{result.facts.map(f => <li key={f.label}>{f.label}: {money(f.amount_minor)}</li>)}</ul></article>)}</div>
+    <div className="conversation" aria-live="polite">{messages.map(({ question, result }, i) => <article key={i}><h3>{question}</h3><p>{result.answer}</p>{result.facts.length > 0 && <dl className="assistant-facts">{result.facts.map(f => <div key={f.label}><dt>{f.label}</dt><dd>{money(f.amount_minor)}</dd></div>)}</dl>}</article>)}</div>
     <ActionForm label="Задать вопрос" className="entry-form" onSubmit={async data => {
       const question = String(data.get("question"));
       setPhase("thinking");

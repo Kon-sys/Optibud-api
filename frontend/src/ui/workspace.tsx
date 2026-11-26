@@ -122,7 +122,8 @@ export function Workspace({ section }: { section: string[] }) {
   if (profile.error instanceof ApiError && profile.error.status === 401) {
     return <main className="auth-frame"><div className="auth-card"><Brand/><h1>Войдите в аккаунт</h1><p>Ваш финансовый кабинет доступен после входа.</p><Link className="button" href="/login">Войти</Link></div></main>;
   }
-  return <div className="workspace" data-theme={theme} suppressHydrationWarning>
+  return <div className="workspace" data-theme={theme} data-section={current} data-view={section[1]} suppressHydrationWarning>
+    <a className="skip-workspace" href="#work-main">К содержанию</a>
     <aside className="sidebar">
       <Brand href="/app"/>
       <nav aria-label="Разделы" ref={rail}>
@@ -138,7 +139,7 @@ export function Workspace({ section }: { section: string[] }) {
       {nav.filter(([name]) => ["overview", "transactions", "analytics", "settings"].includes(name)).map(([name, label, Icon]) =>
         <Link href={"/app/" + name} onNavigate={event => navigate(event, "/app/" + name)} key={name} aria-current={current === name ? "page" : undefined}><Icon size={22}/><span>{label}</span></Link>)}
     </nav>
-    <main className="work-main">
+    <main className="work-main" id="work-main" tabIndex={-1}>
       <header className="topbar"><div><span>{household.data?.name ?? "Мой кабинет"}</span><h1>{title}</h1></div><div className="top-actions">
         <button className="icon-button" aria-label={theme === "light" ? "Тёмная тема" : "Светлая тема"} onClick={toggleTheme}>{theme === "light" ? <IconMoon size={20}/> : <IconSun size={20}/>}</button>
         {profile.data && <Link className="avatar" href="/app/settings" aria-label="Профиль">{profile.data.display_name.slice(0, 2).toUpperCase()}</Link>}

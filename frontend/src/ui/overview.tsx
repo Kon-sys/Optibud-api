@@ -71,7 +71,11 @@ export function Dashboard({ base, notify }: ScreenProps) {
   return <div className="dashboard">
     <div className="toolbar"><PeriodPicker month={month} onChange={setMonth}/><Link className="button" href="/app/transactions/new"><IconPlus size={18}/> Добавить операцию</Link></div>
     <ReadState pending={summary.pending && !summary.data} error={summary.error}>{summary.data && <div className="balance-block" aria-busy={summary.pending}>
-      <div className="balance-hero" data-spotlight data-tilt><span>Баланс за период</span><strong><AnimatedNumber value={summary.data.cashflow_minor}/></strong><Link href={"/app/transactions?month=" + month}>Все операции <IconArrowUpRight size={17}/></Link><div className="balance-orbits" aria-hidden="true"/></div>
+      <div className="balance-hero" data-spotlight data-tilt>
+        <div className="balance-orbits" aria-hidden="true"><i/><i/><i/></div>
+        <span>Баланс за период</span><strong><AnimatedNumber value={summary.data.cashflow_minor}/></strong>
+        <Link href={"/app/transactions?month=" + month}>Все операции <IconArrowUpRight size={17}/></Link>
+      </div>
       <div className="balance-facts">
         <Link href={"/app/transactions?type=income&month=" + month}><IconArrowDownLeft/><span>Доходы<strong><AnimatedNumber value={summary.data.income_minor}/></strong></span></Link>
         <Link href={"/app/transactions?type=expense&month=" + month}><IconArrowUpRight/><span>Чистые расходы<strong><AnimatedNumber value={summary.data.net_expense_minor}/></strong></span></Link>
@@ -79,23 +83,23 @@ export function Dashboard({ base, notify }: ScreenProps) {
       </div>
     </div>}</ReadState>
     <div className="dashboard-observatory">
-      <Panel title="Куда уходят деньги" spotlight action={<Link href="/app/analytics">Аналитика ↗</Link>}>
+      <Panel className="dashboard-orbit" title="Куда уходят деньги" spotlight action={<Link href="/app/analytics">Аналитика ↗</Link>}>
         <div aria-busy={categories.pending}><ReadState pending={categories.pending && !categories.data} error={categories.error}>
           <Orbit data={categories.data ?? []} month={month} pending={categories.pending}/>
         </ReadState></div>
         {processed.data?.available && <small className="pipeline-status">Обработано Spark: <AnimatedNumber value={processed.data.operations ?? 0} format={formatCount}/> операций</small>}
       </Panel>
-      <Panel title="Доходы и расходы по месяцам" spotlight><Skyline base={base} end={month}/></Panel>
+      <Panel className="dashboard-skyline" title="Доходы и расходы по месяцам" spotlight><Skyline base={base} end={month}/></Panel>
+      <Panel className="dashboard-trend" title="Динамика по дням"><ReadState {...trend}><Trend rows={trend.data ?? []} month={month}/></ReadState></Panel>
     </div>
-    <Panel title="Динамика по дням"><ReadState {...trend}><Trend rows={trend.data ?? []} month={month}/></ReadState></Panel>
-    <div className="dash-grid">
-      <Panel title="Финансовые цели" spotlight action={<Link href="/app/goals">Все цели ↗</Link>}><ReadState {...goals}>
+    <div className="dashboard-details">
+      <Panel className="dashboard-goals" title="Финансовые цели" spotlight action={<Link href="/app/goals">Все цели ↗</Link>}><ReadState {...goals}>
         {goals.data?.items.length ? <ul className="goal-mini">{goals.data.items.map(goal => <li key={goal.id}><Link href={"/app/goals/" + goal.id}>{goal.title}</Link><GoalProgress value={goal.progress_percent}/><small>{money(goal.accumulated_minor)} / {money(goal.target_minor)}</small></li>)}</ul> : <p className="empty">Укажите, на что хотите накопить.</p>}
       </ReadState></Panel>
-      <Panel title="Последние операции" action={<Link href="/app/transactions">К операциям ↗</Link>}><ReadState {...tx}>
+      <Panel className="dashboard-recent" title="Последние операции" action={<Link href="/app/transactions">К операциям ↗</Link>}><ReadState {...tx}>
         {tx.data?.items.length ? <ul className="activity-list">{tx.data.items.map(row => <li key={row.id}><Link href={"/app/transactions/" + row.id}><span>{row.merchant || row.description || "Операция"}<small>{formatDay(row.operation_date)}</small></span><strong>{money(row.amount_minor)}</strong></Link></li>)}</ul> : <p className="empty">Операций пока нет. Начните с первой покупки или дохода.</p>}
       </ReadState></Panel>
-      <Panel title="На что обратить внимание" action={<Link href="/app/assistant">Помощник ↗</Link>}>
+      <Panel className="dashboard-signals" title="На что обратить внимание" action={<Link href="/app/assistant">Помощник ↗</Link>}>
         <div className="signal-list">
           <Link href="/app/analytics/forecast"><span>Прогноз расходов</span><strong>{forecast.data?.predicted_minor == null ? "Открыть прогноз" : money(forecast.data.predicted_minor)}</strong></Link>
           <Link href="/app/analytics/anomalies"><span>Аномалии</span><strong>{anomalies.data?.items.length ? anomalies.data.items[0].explanation : "Проверить"}</strong></Link>
