@@ -1,0 +1,40 @@
+{
+  "name": "isolation",
+  "version": "isolation-28dd1bed7252",
+  "metrics": {
+    "train_rows": 25223,
+    "train_before": "2025-05-15 00:00:00",
+    "control_rows": 600,
+    "control_positives": 84,
+    "control_seed": 73102,
+    "control_kind": "synthetic_injections",
+    "isolation_forest": {
+      "precision": 0.7804878048780488,
+      "recall": 0.7619047619047619,
+      "f1": 0.7710843373493976,
+      "flagged": 82
+    },
+    "statistical": {
+      "precision": 0.9761904761904762,
+      "recall": 0.4880952380952381,
+      "f1": 0.6507936507936508,
+      "flagged": 42
+    },
+    "combined": {
+      "precision": 0.7804878048780488,
+      "recall": 0.7619047619047619,
+      "f1": 0.7710843373493976,
+      "flagged": 82
+    }
+  },
+  "config": {
+    "seed": 36,
+    "source": {
+      "kind": "synthetic",
+      "version": "synthetic-100000-a4c954cc7c2de20be4aa"
+    },
+    "training_code": "c61e51a3f0449fd0878e"
+  },
+  "trained_at": "2026-11-25T19:49:09.075849+00:00",
+  "data_version": "synthetic-100000-a4c954cc7c2de20be4aa"
+}

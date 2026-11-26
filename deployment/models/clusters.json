@@ -1,0 +1,169 @@
+{
+  "name": "clusters",
+  "version": "clusters-02e6010a88a2",
+  "metrics": {
+    "silhouette": 0.5373542964043749,
+    "davies_bouldin": 0.6541354423953427,
+    "calinski_harabasz": 310.36664758386473,
+    "cluster_sizes": [
+      90,
+      70
+    ],
+    "k": 2,
+    "scaler": "StandardScaler",
+    "min_group_met": true,
+    "stability_mean_ari": 1.0,
+    "families": 160,
+    "minimum_group_size": 30,
+    "profiles": [
+      {
+        "size": 90,
+        "averages": {
+          "income_minor": 116409.71428571429,
+          "expense_mean": 422583.5873015873,
+          "operations": 29.761904761904763,
+          "expense_std": 82595.3338927237,
+          "savings": -306173.873015873
+        }
+      },
+      {
+        "size": 70,
+        "averages": {
+          "income_minor": 190236.72108843538,
+          "expense_mean": 692185.7006802722,
+          "operations": 29.761904761904763,
+          "expense_std": 136237.4051732272,
+          "savings": -501948.9795918367
+        }
+      }
+    ],
+    "alternatives": [
+      {
+        "silhouette": 0.5373542964043749,
+        "davies_bouldin": 0.6541354423953427,
+        "calinski_harabasz": 310.36664758386473,
+        "cluster_sizes": [
+          90,
+          70
+        ],
+        "k": 2,
+        "scaler": "StandardScaler",
+        "min_group_met": true,
+        "stability_mean_ari": 1.0
+      },
+      {
+        "silhouette": 0.5236089789015734,
+        "davies_bouldin": 0.6795785162320153,
+        "calinski_harabasz": 285.23946149560226,
+        "cluster_sizes": [
+          88,
+          72
+        ],
+        "k": 2,
+        "scaler": "RobustScaler",
+        "min_group_met": true,
+        "stability_mean_ari": 0.9834375655159592
+      },
+      {
+        "silhouette": 0.45669646353992005,
+        "davies_bouldin": 0.7684620593097238,
+        "calinski_harabasz": 303.24213616544023,
+        "cluster_sizes": [
+          58,
+          44,
+          58
+        ],
+        "k": 3,
+        "scaler": "StandardScaler",
+        "min_group_met": true,
+        "stability_mean_ari": 0.9807656515889396
+      },
+      {
+        "silhouette": 0.4488942069089889,
+        "davies_bouldin": 0.7835904567926256,
+        "calinski_harabasz": 277.5955575066589,
+        "cluster_sizes": [
+          44,
+          56,
+          60
+        ],
+        "k": 3,
+        "scaler": "RobustScaler",
+        "min_group_met": true,
+        "stability_mean_ari": 0.98788858742858
+      },
+      {
+        "silhouette": 0.4094340406199488,
+        "davies_bouldin": 0.8758702194792611,
+        "calinski_harabasz": 282.4977760068761,
+        "cluster_sizes": [
+          29,
+          51,
+          35,
+          45
+        ],
+        "k": 4,
+        "scaler": "StandardScaler",
+        "min_group_met": false,
+        "stability_mean_ari": 0.7841151424439518
+      },
+      {
+        "silhouette": 0.4085396271314508,
+        "davies_bouldin": 0.864654255455088,
+        "calinski_harabasz": 258.76079775978144,
+        "cluster_sizes": [
+          45,
+          51,
+          35,
+          29
+        ],
+        "k": 4,
+        "scaler": "RobustScaler",
+        "min_group_met": false,
+        "stability_mean_ari": 0.9627947684979553
+      },
+      {
+        "silhouette": 0.3995253238703251,
+        "davies_bouldin": 0.8852641808792698,
+        "calinski_harabasz": 268.3969029939972,
+        "cluster_sizes": [
+          28,
+          34,
+          29,
+          37,
+          32
+        ],
+        "k": 5,
+        "scaler": "StandardScaler",
+        "min_group_met": false,
+        "stability_mean_ari": 0.9166161545928607
+      },
+      {
+        "silhouette": 0.40864923771406436,
+        "davies_bouldin": 0.8266688152244557,
+        "calinski_harabasz": 239.38330037581733,
+        "cluster_sizes": [
+          26,
+          51,
+          45,
+          5,
+          33
+        ],
+        "k": 5,
+        "scaler": "RobustScaler",
+        "min_group_met": false,
+        "stability_mean_ari": 0.5734813673912597
+      }
+    ]
+  },
+  "config": {
+    "seed": 36,
+    "source": {
+      "kind": "synthetic",
+      "version": "synthetic-100000-a4c954cc7c2de20be4aa"
+    },
+    "training_code": "c61e51a3f0449fd0878e"
+  },
+  "trained_at": "2026-11-25T19:49:10.237743+00:00",
+  "data_version": "synthetic-100000-a4c954cc7c2de20be4aa"
+}
